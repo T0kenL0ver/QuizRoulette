@@ -75,15 +75,18 @@ def stats_html(items):
     return f'<div style="display:flex;gap:8px">{boxes}</div>'
 
 
-def results_html(results):
-    """Ein grüner oder roter Pixel-Block pro gespielter Frage."""
-    blocks = "".join(
-        f'<div style="width:34px;height:34px;background:{"#2ecc71" if ok else "#e74c3c"}"></div>' for ok in results
-    )
-    label = f"{sum(results)} Fragen richtig"
-    return f'<div role="img" aria-label="{label}" style="display:flex;gap:8px;justify-content:center">{blocks}</div>'
-
-
-def rank(solved):
-    """Titel am Ende der Runde."""
-    return ["Herzstillstand", "Notfall", "Wackelig", "Stabil", "Topfit", "Legende"][solved]
+def race_html(racers, goal):
+    """Das Wettrennen: pro Spieler eine Leiste. racers: [(Name, richtige, Status), ...]"""
+    lanes = ""
+    for number, (name, solved, status) in enumerate(racers):
+        color = ["#e74c3c", "#3d9be8"][number % 2]
+        blocks = "".join(
+            f'<div style="flex:1;height:12px;background:{color if i < solved else "#3a3a5a"}"></div>' for i in range(goal)
+        )
+        lanes += (
+            f'<div style="display:flex;align-items:center;gap:8px;font:13px monospace;margin:3px 0">'
+            f'<div style="width:90px;overflow:hidden;white-space:nowrap">{escape(name)}</div>'
+            f'<div style="flex:1;display:flex;gap:3px">{blocks}</div>'
+            f'<div style="width:64px;text-align:right">{escape(status)}</div></div>'
+        )
+    return lanes

@@ -55,7 +55,9 @@ def test_two_players_share_questions_and_third_is_rejected(tmp_path, monkeypatch
     monkeypatch.chdir(tmp_path)  # eigene leere app.db
     db = rooms.connect()
     code = rooms.create_room(db)
-    assert len(rooms.room_questions(db, code)) == 5
+    questions = rooms.room_questions(db, code)
+    assert [q[2] for q in questions[:5]] == [1, 1, 2, 2, 3]  # wird schwerer
+    assert len(questions) == len(QUESTIONS)
     assert rooms.join_room(db, code, "Ada")
     assert rooms.join_room(db, code, "Bo")
     assert rooms.join_room(db, code, "Cy") is None
@@ -76,11 +78,54 @@ def join(name, room=None):
 
 
 def start_game(tmp_path, monkeypatch):
+    return solo(tmp_path, monkeypatch)
+
+
+def two_players(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    app = join("Ada")
-    app.button(key="start").click().run()
-    assert not app.exception
-    return app
+    first = join("Ada")
+    second = join("Bo", room=first.session_state["room"])
+    return first, second
+
+
+def begin_race(first, second):
+    first.run()
+    first.button(key="ready").click().run()
+    second.button(key="ready").click().run()
+    db = rooms.connect()
+    db.execute("UPDATE starts SET start_at = ?", (time.time() - 1,))  # Countdown vorspulen
+    db.commit()
+    first.run()
+    second.run()
+
+
+def test_race_starts_only_when_both_are_ready(tmp_path, monkeypatch):
+    first, second = two_players(tmp_path, monkeypatch)
+    room = first.session_state["room"]
+    first.run()
+    first.button(key="ready").click().run()
+    assert rooms.start_time(rooms.connect(), room) is None
+    assert not first.session_state["started"]
+
+    second.run()
+    second.button(key="ready").click().run()
+    assert rooms.start_time(rooms.connect(), room) is not None
+
+
+def test_first_with_five_right_wins(tmp_path, monkeypatch):
+    first, second = two_players(tmp_path, monkeypatch)
+    begin_race(first, second)
+    assert first.session_state["started"] and second.session_state["started"]
+
+    for number in range(5):
+        solve(first, answer_of(first))
+        if number < 4:
+            first.button(key="next").click().run()
+    second.run()
+
+    assert not first.exception and not second.exception
+    assert rooms.winner(rooms.connect(), first.session_state["room"])[1] == "Ada"
+    assert first.button(key="rematch") and second.button(key="rematch")
 
 
 def answer_of(app):
@@ -130,22 +175,16 @@ def test_leave_button(tmp_path, monkeypatch):
 
 
 def test_player_names_cannot_inject_html():
-    assert "<b>" not in lobby.slots_html(["<b>x"])
+    assert "<b>" not in lobby.slots_html([("<b>x", True, False)])
 
 
-def test_full_round_of_five_questions(tmp_path, monkeypatch):
-    app = start_game(tmp_path, monkeypatch)
-    for number in range(5):
-        solve(app, answer_of(app))
-        assert app.success
-        if number < 4:
-            app.button(key="next").click().run()
+def test_heart_is_full_again_after_a_right_answer(tmp_path, monkeypatch):
+    app = solo(tmp_path, monkeypatch)
+    solve(app, "FALSCH")
+    assert app.session_state["lives"] == 4
 
-    assert not app.exception
-    assert app.button(key="rematch")
-    assert app.session_state["results"] == [True] * 5
-    player = rooms.players_in(rooms.connect(), app.session_state["room"])[0]
-    assert player[3] == 5 and player[4] == 1  # 5 beantwortet, fertig
+    solve(app, answer_of(app))
+    assert app.session_state["lives"] == 6
 
 
 def test_wrong_answer_costs_two_lives(tmp_path, monkeypatch):

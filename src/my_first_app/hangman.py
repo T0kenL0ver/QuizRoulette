@@ -2,7 +2,7 @@
 
 ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
-QUESTIONS_PER_ROUND = 5
+GOAL = 5  # so viele richtige Antworten braucht man zum Sieg
 SECONDS_PER_QUESTION = 45
 MAX_LIVES = 6
 TIMEOUT_COST = 2  # Leben, wenn die Zeit abläuft

@@ -8,7 +8,7 @@ from my_first_app import lobby, rooms
 from my_first_app.hangman import (
     ALPHABET,
     MAX_LIVES,
-    QUESTIONS_PER_ROUND,
+    GOAL,
     RARITY_NAMES,
     SECONDS_PER_QUESTION,
     TIMEOUT_COST,
@@ -23,7 +23,7 @@ from my_first_app.hangman import (
     show_word,
 )
 from my_first_app.heart import heart_html
-from my_first_app.pixels import icon_html, rank, results_html, stats_html, timer_html, word_html
+from my_first_app.pixels import icon_html, race_html, stats_html, timer_html, word_html
 
 # Hier läuft das Spiel im Internet (wichtig für den Einladungs-Link)
 PUBLIC_URL = "https://quizroulette-2nasv6q8yh5tubqrvfevu6.streamlit.app"
@@ -40,13 +40,13 @@ def enter_room(code, name):
     """In einen Raum setzen und alles für eine neue Runde zurücksetzen."""
     player_id = rooms.join_room(db, code, name)
     if player_id is None:
-        s.join_error = "Dieser Raum ist schon voll (2 Spieler)."
+        s.join_error = "Dieser Raum ist voll oder das Spiel läuft schon."
         return False
     s.pop("join_error", None)
     s.player_id = player_id
     s.player_name = name
     s.room = code
-    s.number = 0  # welche Frage (0 bis 4)
+    s.number = 0  # die wievielte Frage
     s.score = 0
     s.streak = 0
     s.lives = MAX_LIVES
@@ -95,6 +95,10 @@ def rematch():
         st.query_params["raum"] = code
 
 
+def toggle_ready():
+    rooms.set_ready(db, s.player_id, s.player_id not in rooms.ready_players(db))
+
+
 def start_question():
     """Buchstaben leeren und die Uhr starten."""
     s.started = True
@@ -130,26 +134,30 @@ def question_over():
 
 
 def save():
-    over = question_over()
-    last = s.number == QUESTIONS_PER_ROUND - 1
-    done = s.lives <= 0 or (over and last)
-    if over and len(s.results) == s.number:
+    """Fortschritt speichern. Wer zuerst GOAL richtige hat, gewinnt."""
+    if question_over() and len(s.results) == s.number:
         s.results.append(is_won(current()[0], s.guessed))
+    solved = sum(s.results)
+    if solved >= GOAL:
+        rooms.claim_win(db, s.room, s.player_id, s.player_name)
+    done = solved >= GOAL or s.lives <= 0
     if done and s.is_solo:
         s.best = max(s.get("best", 0), s.score)
-    rooms.save_progress(db, s.player_id, s.score, s.number + int(over), done)
+    rooms.save_progress(db, s.player_id, s.score, solved, done)
 
 
 def finish_move(prev_lives):
-    """Nach jedem Zug: Gelöst? Dann heilt das Herz um 1. Danach speichern."""
+    """Nach jedem Zug: Gelöst? Dann ist das Herz wieder ganz voll."""
     s.prev_lives = prev_lives
     if s.lives > 0 and is_won(current()[0], s.guessed):
-        s.lives = min(s.lives + 1, MAX_LIVES)
+        s.lives = MAX_LIVES
     save()
 
 
 def time_is_up():
-    """Ist die Zeit abgelaufen, kostet das Leben und die Frage ist vorbei."""
+    """True, wenn nichts mehr geht: jemand hat gewonnen oder die Zeit ist um."""
+    if rooms.winner(db, s.room):
+        return True
     if question_over() or time.time() < s.deadline:
         return False
     s.prev_lives = s.lives
@@ -217,31 +225,43 @@ def timer():
 
 
 @st.fragment(run_every="2s")
-def scoreboard():
-    """Punktestand beider Spieler, alle 2 Sekunden neu aus der Datenbank."""
+def race(winner_shown):
+    """Wer ist wie weit? Meldet sich auch, sobald jemand gewonnen hat."""
+    rooms.still_here(db, s.player_id)
+    if rooms.winner(db, s.room) and not winner_shown:
+        st.rerun()
+    st.html(race_html(
+        [
+            (name, solved, "SIEG" if solved >= GOAL else "K.O." if done else f"{score} P")
+            for _, name, score, solved, done in rooms.players_in(db, s.room)
+        ],
+        GOAL,
+    ))
+
+
+@st.fragment(run_every="1s")
+def waiting_room():
+    """Die Lobby: wer ist da, wer ist bereit, und der Countdown."""
     rooms.still_here(db, s.player_id)
     players = rooms.players_in(db, s.room)
-    st.html(stats_html([
-        (f"{name} (du)" if player_id == s.player_id else name,
-         f"{score} · {'fertig' if done else f'{answered}/{QUESTIONS_PER_ROUND}'}")
-        for player_id, name, score, answered, done in players
-    ]))
-    me_done = any(p[0] == s.player_id and p[4] for p in players)
-    if len(players) == 2 and all(p[4] for p in players):
-        first, second = sorted(players, key=lambda p: p[2], reverse=True)
-        if first[2] == second[2]:
-            st.info("Unentschieden!")
-        else:
-            st.success(f"{first[1]} gewinnt mit {first[2]} Punkten!")
-    elif me_done:
-        st.info("Warte auf die andere Person ..." if len(players) == 2 else "Die andere Person ist nicht mehr da.")
-
-
-@st.fragment(run_every="2s")
-def waiting_room():
-    """Wer ist gerade in der Lobby?"""
-    rooms.still_here(db, s.player_id)
-    st.html(lobby.slots_html([player[1] for player in rooms.players_in(db, s.room)]))
+    ready = rooms.ready_players(db)
+    start_at = rooms.try_start(db, s.room)
+    if start_at and time.time() >= start_at:
+        start_question()
+        st.rerun()
+    st.html(lobby.slots_html([(p[1], p[0] in ready, p[0] == s.player_id) for p in players]))
+    if start_at:
+        st.html(lobby.banner_html(f"Start in {math.ceil(start_at - time.time())} ..."))
+        return
+    if len(players) < 2:
+        st.caption("Warte auf die zweite Person ...")
+    st.button(
+        "Doch nicht bereit" if s.player_id in ready else "Ich bin bereit!",
+        key="ready",
+        on_click=toggle_ready,
+        type="secondary" if s.player_id in ready else "primary",
+        width="stretch",
+    )
 
 
 def invite_link():
@@ -266,9 +286,9 @@ if "player_id" not in s or not s.started:
     with st.container(key="lobby"):
         st.html(lobby.title_html())
         if "player_id" in s:
+            st.html(lobby.banner_html(f"RAUM {s.room}", "#fff"))
             waiting_room()
             invite_link()
-            st.button("Los geht's", key="start", on_click=start_question, type="primary", width="stretch")
             st.button("Lobby verlassen", key="leave", on_click=leave, width="stretch")
         elif "raum" in st.query_params or s.get("mode") == "multi":
             with st.form("join", border=False):
@@ -277,7 +297,7 @@ if "player_id" not in s or not s.started:
                 st.form_submit_button(label, on_click=join, type="primary", width="stretch")
             st.button("Zurück", key="back", on_click=leave, width="stretch")
         else:
-            st.write(f"{QUESTIONS_PER_ROUND} Fragen, {SECONDS_PER_QUESTION} Sekunden pro Frage, ein Herz.")
+            st.write(f"Wer zuerst {GOAL} Fragen richtig hat, gewinnt. {SECONDS_PER_QUESTION} Sekunden pro Frage.")
             st.button("Einzelspieler", key="solo", on_click=play_solo, type="primary", width="stretch")
             st.button("Mehrspieler (zu zweit)", key="multi", on_click=choose_multiplayer, width="stretch")
         if "join_error" in s:
@@ -287,45 +307,46 @@ if "player_id" not in s or not s.started:
 st.html(lobby.game_style_html())
 word, topic, rarity, question = current()
 solved = is_won(word, s.guessed)
-over = question_over()
-round_over = s.lives <= 0 or (over and s.number == QUESTIONS_PER_ROUND - 1)
+won = rooms.winner(db, s.room)
+over = question_over() or bool(won)
+round_over = bool(won) or s.lives <= 0
 
-st.html(stats_html([
-    ("Frage", f"{s.number + 1}/{QUESTIONS_PER_ROUND}"),
-    ("Punkte", s.score),
-    ("Combo", f"x{combo_multiplier(s.streak)}"),
-    ("Leben", f"{s.lives}/{MAX_LIVES}"),
-]))
+race(bool(won))
 st.html(heart_html(s.lives, s.prev_lives, MAX_LIVES, size=7))
+st.html(stats_html([("Leben", f"{s.lives}/{MAX_LIVES}"), ("Combo", f"x{combo_multiplier(s.streak)}"), ("Punkte", s.score)]))
 
-with st.container(border=True):
+if won:
+    if won[0] == s.player_id:
+        st.html(lobby.banner_html("DU HAST GEWONNEN!", "#2ecc71"))
+        st.balloons()
+    else:
+        st.html(lobby.banner_html(f"{won[1]} war schneller!", "#e74c3c"))
+elif s.lives <= 0:
+    st.html(lobby.banner_html("K.O.", "#e74c3c"))
+
+with st.container(key="card"):
     st.html(
         f'<div style="display:flex;gap:12px;align-items:center">{icon_html(topic, size=5)}'
-        f'<div><div style="font:12px monospace;opacity:.75">{RARITY_NAMES[rarity]} · Punkte x{rarity}</div>'
-        f"<b>{question}</b></div></div>"
+        f'<div><div style="font:12px monospace;opacity:.75">Frage {s.number + 1} · '
+        f"{RARITY_NAMES[rarity]} · Punkte x{rarity}</div><b>{question}</b></div></div>"
     )
+    st.html(word_html(word, s.guessed, reveal=over))
+    if not over:
+        timer()
 
-if not over:
-    timer()
-st.html(word_html(word, s.guessed, reveal=over))
 if s.message:
     st.info(s.message)
 
 if over:
     if solved:
-        st.success(f"Richtig: {word}!")
+        st.success(f"Richtig: {word}! Dein Herz ist wieder voll.")
     elif s.timed_out:
         st.error(f"Zeit abgelaufen. Die Antwort war {word}.")
     else:
-        st.error(f"Das Herz ist zerfallen. Die Antwort war {word}.")
+        st.error(f"Die Antwort war {word}.")
     if round_over:
-        right_answers = sum(s.results)
-        st.subheader(f"{rank(right_answers)}: {right_answers} von {QUESTIONS_PER_ROUND} richtig", anchor=False)
-        st.html(results_html(s.results))
         if s.is_solo:
-            st.write(f"Deine Punkte: **{s.score}** · Rekord dieser Sitzung: **{s.best}**")
-        elif solved and right_answers == QUESTIONS_PER_ROUND:
-            st.balloons()
+            st.write(f"Punkte: **{s.score}** · Rekord dieser Sitzung: **{s.best}**")
         st.button("Nochmal spielen" if s.is_solo else "Revanche", key="rematch",
                   on_click=rematch, type="primary", width="stretch")
         st.button("Hauptmenü", key="leave", on_click=leave, width="stretch")
@@ -350,7 +371,5 @@ else:
     st.button(f"Röntgen: 1 Buchstabe (−{XRAY_COST} Punkte)", key="xray", on_click=xray,
               disabled=s.score < XRAY_COST, width="stretch")
 
-if not s.is_solo:
-    scoreboard()
 if not round_over:
     st.button("Runde abbrechen", key="quit", on_click=leave, type="tertiary")

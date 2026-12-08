@@ -5,12 +5,13 @@ import secrets
 import sqlite3
 import time
 
-from my_first_app.hangman import QUESTIONS_PER_ROUND
 from my_first_app.questions import QUESTIONS
 
 MAX_PLAYERS = 2
 # Wer sich so lange nicht meldet, hat die Seite verlassen
 GONE_AFTER_SECONDS = 20
+COUNTDOWN_SECONDS = 3
+LEVELS = [1, 1, 2, 2, 3]  # die ersten Fragen werden immer schwerer
 
 
 def connect():
@@ -24,16 +25,34 @@ def connect():
         " score INTEGER DEFAULT 0, answered INTEGER DEFAULT 0, done INTEGER DEFAULT 0, last_seen REAL)"
     )
     db.execute("CREATE TABLE IF NOT EXISTS rematches (code TEXT PRIMARY KEY, next_code TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS ready (player_id INTEGER PRIMARY KEY)")
+    db.execute("CREATE TABLE IF NOT EXISTS starts (code TEXT PRIMARY KEY, start_at REAL)")
+    db.execute("CREATE TABLE IF NOT EXISTS winners (code TEXT PRIMARY KEY, player_id INTEGER, name TEXT)")
     db.executemany("INSERT OR IGNORE INTO questions VALUES (?, ?, ?, ?)", QUESTIONS)
     db.commit()
     return db
 
 
+def question_order(db):
+    """Alle Fragen gemischt. Vorne stehen Level 1 bis 5 (immer schwerer).
+
+    Beide Spieler bekommen dieselbe Reihenfolge. Wer eine Frage verpasst,
+    macht einfach mit der nächsten weiter.
+    """
+    rows = db.execute("SELECT answer, rarity FROM questions").fetchall()
+    random.shuffle(rows)
+    first = []
+    for level in LEVELS:
+        row = next(r for r in rows if r[1] == level)
+        rows.remove(row)
+        first.append(row)
+    return [answer for answer, _ in first + rows]
+
+
 def create_room(db):
-    """Neuer Raum mit 5 zufälligen Fragen. Gibt den Raum-Code zurück."""
-    all_answers = [row[0] for row in db.execute("SELECT answer FROM questions")]
+    """Neuer Raum. Gibt den Raum-Code zurück."""
     code = secrets.token_hex(3).upper()
-    db.execute("INSERT INTO rooms VALUES (?, ?)", (code, ",".join(random.sample(all_answers, QUESTIONS_PER_ROUND))))
+    db.execute("INSERT INTO rooms VALUES (?, ?)", (code, ",".join(question_order(db))))
     db.commit()
     return code
 
@@ -59,12 +78,51 @@ def room_questions(db, code):
 
 
 def join_room(db, code, name):
-    """Spieler eintragen. Gibt die Spieler-Nummer zurück, oder None wenn voll."""
-    if len(players_in(db, code)) >= MAX_PLAYERS:
+    """Spieler eintragen. Gibt die Spieler-Nummer zurück, oder None wenn kein Platz ist."""
+    if len(players_in(db, code)) >= MAX_PLAYERS or start_time(db, code):
         return None
     cursor = db.execute("INSERT INTO seats (room, name, last_seen) VALUES (?, ?, ?)", (code, name, time.time()))
+    db.execute("DELETE FROM ready WHERE player_id = ?", (cursor.lastrowid,))
     db.commit()
     return cursor.lastrowid
+
+
+def set_ready(db, player_id, is_ready):
+    if is_ready:
+        db.execute("INSERT OR IGNORE INTO ready VALUES (?)", (player_id,))
+    else:
+        db.execute("DELETE FROM ready WHERE player_id = ?", (player_id,))
+    db.commit()
+
+
+def ready_players(db):
+    return {row[0] for row in db.execute("SELECT player_id FROM ready")}
+
+
+def start_time(db, code):
+    """Wann das Rennen losgeht, oder None."""
+    row = db.execute("SELECT start_at FROM starts WHERE code = ?", (code,)).fetchone()
+    return row[0] if row else None
+
+
+def try_start(db, code):
+    """Sind beide da und bereit, beginnt der Countdown."""
+    players = players_in(db, code)
+    if len(players) == MAX_PLAYERS and all(p[0] in ready_players(db) for p in players):
+        db.execute("INSERT OR IGNORE INTO starts VALUES (?, ?)", (code, time.time() + COUNTDOWN_SECONDS))
+        db.commit()
+    return start_time(db, code)
+
+
+def claim_win(db, code, player_id, name):
+    """Nur der erste Eintrag zählt: so gibt es genau einen Sieger."""
+    db.execute("INSERT OR IGNORE INTO winners VALUES (?, ?, ?)", (code, player_id, name))
+    db.commit()
+
+
+def winner(db, code):
+    """(player_id, name) des Siegers, oder None."""
+    return db.execute("SELECT player_id, name FROM winners WHERE code = ?", (code,)).fetchone()
 
 
 def still_here(db, player_id):
@@ -87,7 +145,7 @@ def save_progress(db, player_id, score, answered, done):
 
 
 def players_in(db, code):
-    """Anwesende Spieler: (id, name, score, answered, done).
+    """Anwesende Spieler: (id, name, score, solved, done).
 
     Wer fertig gespielt hat, bleibt stehen, damit das Ergebnis sichtbar ist.
     """

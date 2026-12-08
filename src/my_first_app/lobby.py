@@ -97,20 +97,33 @@ def figure_url(shirt):
     return svg_url(8, 10, parts, fit="xMidYMid meet")
 
 
-def slots_html(names):
-    """Zwei Plätze: belegt mit Figur und Name, sonst 'frei'."""
+def slots_html(players):
+    """Zwei Plätze. players: [(Name, bereit?, bist du es?), ...]"""
     boxes = ""
     for number, shirt in enumerate(["#e74c3c", "#3d6db5"]):
-        taken = number < len(names)
-        name = escape(names[number]) if taken else "frei ..."
+        taken = number < len(players)
+        name, is_ready, is_me = players[number] if taken else ("frei ...", False, False)
+        status = "BEREIT" if is_ready else "nicht bereit" if taken else "wartet"
+        border = "#2ecc71" if is_ready else "#fff"
         figure = figure_url(shirt if taken else "#555")
         boxes += (
-            f'<div style="flex:1;text-align:center;padding:10px;border:4px {"solid" if taken else "dashed"} #fff">'
-            f'<div style="height:60px;background:url(&quot;{figure}&quot;) center/contain no-repeat;'
+            f'<div style="flex:1;min-width:0;text-align:center;padding:8px;font-family:monospace;'
+            f'border:4px {"solid" if taken else "dashed"} {border}">'
+            f'<div style="font-size:11px;opacity:.7">SPIELER {number + 1}{" (DU)" if is_me else ""}</div>'
+            f'<div style="height:60px;margin:6px 0;background:url(&quot;{figure}&quot;) center/contain no-repeat;'
             f'opacity:{1 if taken else 0.35}"></div>'
-            f'<div style="font-family:monospace;font-weight:bold">{name}</div></div>'
+            f'<div style="font-weight:bold;overflow:hidden">{escape(name)}</div>'
+            f'<div style="margin-top:4px;font-size:12px;font-weight:bold;color:{"#2ecc71" if is_ready else "#aaa"}">{status}</div></div>'
         )
-    return f'<div style="display:flex;gap:16px">{boxes}</div>'
+    return f'<div style="display:flex;gap:10px">{boxes}</div>'
+
+
+def banner_html(text, color="#ffd93b"):
+    """Große Pixel-Meldung, z. B. für Countdown und Sieg."""
+    return (
+        f'<div style="text-align:center;font:bold 30px monospace;color:{color};'
+        f'text-shadow:3px 3px 0 #000;padding:6px 0">{escape(text)}</div>'
+    )
 
 
 def style_html():
@@ -137,6 +150,7 @@ def game_style_html():
   header[data-testid="stHeader"] { background:transparent; }
   .block-container { max-width:520px; padding:3rem .6rem 2rem; }
   .stApp button, .stApp input { border-radius:0 !important; }
+  .st-key-card { background:rgba(255,255,255,.06); border:3px solid #fff; box-shadow:5px 5px 0 #000; padding:12px; }
   .st-key-keys div { min-width:0; }
   .st-key-keys button { min-width:0; min-height:46px; padding:0; font-weight:bold; touch-action:manipulation; }
 </style>"""
