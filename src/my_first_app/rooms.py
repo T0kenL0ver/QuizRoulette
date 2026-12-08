@@ -14,7 +14,7 @@ import time
 
 MAX_PLAYERS = 2
 GONE_AFTER_SECONDS = 20  # wer sich so lange nicht meldet, hat die Seite verlassen
-COUNTDOWN_SECONDS = 3
+COUNTDOWN_SECONDS = 5
 LEVELS = [1, 1, 2, 2, 3]  # die ersten Fragen werden immer schwerer
 
 
@@ -38,8 +38,8 @@ def create_room(db, seed=None, mode="multi"):
     """Neuer Raum. Mit seed (z. B. dem Datum) kommen immer dieselben Fragen."""
     rng = random.Random(seed) if seed else random.Random()
     code = secrets.token_hex(3).upper()
-    db.execute("INSERT INTO rooms (code, answers, mode) VALUES (?, ?, ?)",
-               (code, ",".join(question_order(db, rng)), mode))
+    db.execute("INSERT INTO rooms (code, answers, mode, created) VALUES (?, ?, ?, ?)",
+               (code, ",".join(question_order(db, rng)), mode, time.time()))
     db.commit()
     return code
 
@@ -168,6 +168,12 @@ def try_start(db, code):
         )
         db.commit()
     return start_time(db, code)
+
+
+def cancel_start(db, code):
+    """Geht jemand während des Countdowns, wird er abgebrochen."""
+    db.execute("DELETE FROM starts WHERE code = ?", (code,))
+    db.commit()
 
 
 # --- Sieger ---

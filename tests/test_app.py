@@ -4,7 +4,7 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from my_first_app import avatar, database, lobby, records, rooms
+from my_first_app import avatar, database, lobby, records, rooms, worlds
 from my_first_app.hangman import (
     GOAL, MAX_LIVES, answer_bonus, combo_multiplier, letter_points, normalize, show_word, speed_bonus,
 )
@@ -252,11 +252,10 @@ def two_players(tmp_path, monkeypatch):
 
 
 def begin_race(first, second):
-    first.run()
-    first.button(key="ready").click().run()
+    first.run()  # beide sind da: der Countdown beginnt
     assert not first.session_state["started"]
-    second.button(key="ready").click().run()
     db = database.connect()
+    assert rooms.start_time(db, first.session_state["room"])
     db.execute("UPDATE starts SET start_at = ?", (time.time() - 1,))  # Countdown vorspulen
     db.commit()
     first.run()
@@ -424,3 +423,87 @@ def test_finished_quiz_is_recorded_once(tmp_path, monkeypatch):
     app.run()
     db = database.connect()
     assert db.execute("SELECT count(*) FROM highscores").fetchone()[0] == 1
+
+
+# --- Gemeinsame Welt ---
+
+def test_two_visitors_per_world(tmp_path):
+    db = database.connect(str(tmp_path / "app.db"))
+    code = worlds.new_world(db)
+    assert len(code) == 4
+    assert worlds.enter(db, code, "Ada", avatar.DEFAULT)
+    assert worlds.enter(db, code, "Bo", avatar.DEFAULT)
+    assert worlds.enter(db, code, "Cy", avatar.DEFAULT) is None
+
+
+def test_empty_lobbies_are_deleted(tmp_path):
+    db = database.connect(str(tmp_path / "app.db"))
+    world_code, room = worlds.new_world(db), rooms.create_room(db)
+    busy = rooms.create_room(db)
+    visitor = worlds.enter(db, world_code, "Ada", avatar.DEFAULT)
+    player = rooms.join_room(db, room, "Ada")
+    rooms.join_room(db, busy, "Bo")
+    old = time.time() - 300
+    db.execute("UPDATE rooms SET created = ?", (old,))
+    db.execute("UPDATE worlds SET created = ?", (old,))
+    db.execute("UPDATE visitors SET last_seen = ? WHERE id = ?", (old, visitor))
+    db.execute("UPDATE seats SET last_seen = ? WHERE id = ?", (old, player))
+    db.commit()
+    worlds.cleanup(db)
+    assert not worlds.exists(db, world_code)
+    assert not rooms.room_exists(db, room) and rooms.room_exists(db, busy)
+
+
+def shared_world(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    ada = AppTest.from_file(MAIN, default_timeout=20).run()
+    ada.text_input(key="nick_input").set_value("Ada")
+    ada.button[0].click().run()
+    ada.button(key="done").click().run()
+    bo = AppTest.from_file(MAIN, default_timeout=20)
+    bo.query_params["welt"] = ada.session_state["world"]
+    bo.run()
+    bo.text_input(key="nick_input").set_value("Bo")
+    bo.button[0].click().run()
+    bo.button(key="done").click().run()
+    assert not ada.exception and not bo.exception
+    assert bo.session_state["world"] == ada.session_state["world"]
+    return ada, bo
+
+
+def test_both_meet_in_the_world_and_in_quiznight(tmp_path, monkeypatch):
+    ada, bo = shared_world(tmp_path, monkeypatch)
+    db = database.connect()
+    assert [v[1] for v in worlds.visitors(db, ada.session_state["world"])] == ["Ada", "Bo"]
+
+    ada.button(key="go_quiz").click().run()
+    ada.button(key="coop").click().run()
+    assert worlds.waiting_quiz(db, ada.session_state["world"])[1:] == ("coop", 1)  # 1/2
+
+    bo.button(key="go_quiz").click().run()  # Bo betritt Quiznight und ist direkt dabei
+    assert bo.session_state["room"] == ada.session_state["room"]
+    assert worlds.waiting_quiz(db, ada.session_state["world"]) is None
+    begin_race(ada, bo)
+
+
+def test_countdown_stops_when_someone_leaves(tmp_path, monkeypatch):
+    first, second = two_players(tmp_path, monkeypatch)
+    first.run()
+    second.button(key="leave").click().run()
+    first.run()
+    assert rooms.start_time(database.connect(), first.session_state["room"]) is None
+    assert not first.session_state["started"]
+
+
+def test_join_world_with_a_code(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    db = database.connect()
+    code = worlds.new_world(db)
+    worlds.enter(db, code, "Mia", avatar.DEFAULT)
+    app = AppTest.from_file(MAIN, default_timeout=20).run()
+    app.text_input(key="nick_input").set_value("Ada")
+    app.button[0].click().run()
+    app.button(key="done").click().run()
+    app.text_input(key="friend_code").set_value(code.lower())
+    next(b for b in app.button if b.label == "In seine Welt").click().run()
+    assert app.session_state["world"] == code

@@ -306,3 +306,45 @@ def podium(title, players, confetti):
 def musik(mode):
     """Hintergrundmusik mit An/Aus-Knopf. mode: "menu", "spiel" oder "sieg"."""
     _MUSIK(key="musik", data={"mode": mode})
+
+
+COPY_CSS = """
+.box { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:center; padding-bottom:6px;
+       font-family:"VT323", monospace; color:#fff; }
+.code { font-size:34px; letter-spacing:6px; color:#ffd93b; border:3px dashed #fff; padding:0 6px 0 12px;
+        user-select:all; }
+button { font-family:inherit; font-size:20px; color:#fff; background:#d92b52; border:3px solid #fff;
+         box-shadow:0 4px 0 #000; padding:6px 14px; cursor:pointer; }
+button:active { transform:translateY(3px); box-shadow:0 1px 0 #000; }
+"""
+
+COPY_JS = """
+export default function (component) {
+  const { data, parentElement } = component
+  parentElement.querySelector(".code").textContent = data.code
+  for (const button of parentElement.querySelectorAll("button")) {
+    const value = button.dataset.what === "code" ? data.code : data.link
+    const label = button.dataset.what === "code" ? "Code kopieren" : "Link kopieren"
+    button.textContent = label
+    button.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(value)
+        button.textContent = "Kopiert!"
+        setTimeout(() => { button.textContent = label }, 1500)
+      } catch (error) {
+        window.prompt("Zum Kopieren markieren:", value)
+      }
+    }
+  }
+}
+"""
+
+_COPY = st.components.v2.component(
+    "pippop_kopieren", css=COPY_CSS, js=COPY_JS,
+    html='<div class="box"><span class="code"></span><button type="button" data-what="code"></button>'
+         '<button type="button" data-what="link"></button></div>\n')
+
+
+def kopieren(code, link):
+    """Der Welt-Code groß, mit Knöpfen zum Kopieren von Code und Einladungs-Link."""
+    _COPY(key="kopieren", data={"code": code, "link": link})

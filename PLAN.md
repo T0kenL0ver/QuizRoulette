@@ -22,6 +22,7 @@ Zubehör. Welt, Menü, Lobby und Podest benutzen dieselbe Figur. Outfits sind re
 | `world.py` | begehbare Welt |
 | `avatar.py` | Figur und Outfits (gemeinsam für alle Modi) |
 | `hangman.py`, `rooms.py`, `questions*.py` | nur Quiznight |
+| `worlds.py` | gemeinsame Welt, 1/2-Anzeige, Aufräumen |
 | `records.py`, `database.py` | gemeinsames Speichern |
 | `lobby.py`, `pixels.py`, `heart.py` | Aussehen |
 | `components.py` | Musik, Tastatur, Podest |

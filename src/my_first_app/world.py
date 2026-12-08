@@ -70,7 +70,12 @@ const STARS = [[135, 128], [260, 108], [282, 86], [420, 100], [466, 100], [540, 
                [906, 94], [1050, 124]]
 const running = new WeakMap()
 // Bleibt erhalten, wenn man ein Gebäude betritt und zurückkommt
-const memory = window.pippop || (window.pippop = { x: 60, stars: [] })
+const memory = window.pippop || (window.pippop = {})
+memory.hero = memory.hero || { x: 60, y: GROUND, vx: 0, vy: 0, ground: true, face: 1 }
+memory.held = memory.held || { left: false, right: false, jump: false }
+memory.stars = memory.stars || []
+memory.friends = memory.friends || {}
+memory.time = memory.time || 0
 
 function sprite(rows, colors) {
   const c = document.createElement("canvas")
@@ -84,7 +89,8 @@ function sprite(rows, colors) {
 }
 
 export default function (component) {
-  const { data, parentElement, setTriggerValue } = component
+  // Wird bei jeder Neuigkeit (jede Sekunde) neu aufgerufen: alles Bleibende steht in memory
+  const { data, parentElement, setTriggerValue, setStateValue } = component
   if (running.has(parentElement)) running.get(parentElement)()
 
   const root = parentElement.querySelector(".world")
@@ -94,9 +100,11 @@ export default function (component) {
   const hero = data.frames.map((rows) => sprite(rows, data.colors))
   const people = data.neighbours.map((n) => ({ ...n, images: n.frames.map((rows) => sprite(rows, n.colors)) }))
 
-  const held = { left: false, right: false, jump: false }
-  const p = { x: memory.x, y: GROUND, vx: 0, vy: 0, ground: true, face: 1 }
-  let paused = false, near = null, frame = 0, time = 0, last = 0, W = 320
+  const friends = data.friends.map((f) => ({ ...f, images: f.frames.map((rows) => sprite(rows, f.colors)) }))
+  const held = memory.held
+  const p = memory.hero
+  let paused = !!memory.paused, near = null, frame = 0, time = memory.time, last = 0, W = 320
+  pause.classList.toggle("open", paused)
 
   const rect = (x, y, w, h, color) => { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), w, h) }
   const text = (value, x, y, size, color) => {
@@ -111,9 +119,10 @@ export default function (component) {
   const act = (what) => {
     if (what === "pause" || what === "resume") {
       paused = what === "pause" ? !paused : false
+      memory.paused = paused
       pause.classList.toggle("open", paused)
     } else if (what === "use") {
-      if (near && !paused) { memory.x = p.x; setTriggerValue("enter", near.id) }
+      if (near && !paused) { release(); setTriggerValue("enter", near.id) }
     } else if (what === "music") {
       const m = window.herzMusik
       if (!m) return
@@ -122,7 +131,8 @@ export default function (component) {
       if (m.on) m.wake()
       else if (m.ctx) m.ctx.suspend()
     } else {
-      memory.x = p.x
+      memory.paused = false
+      release()
       setTriggerValue("enter", what)
     }
   }
@@ -144,7 +154,7 @@ export default function (component) {
   }
   window.addEventListener("keydown", onKey, true)
   window.addEventListener("keyup", onKey, true)
-  const release = () => { held.left = held.right = held.jump = false }
+  function release() { held.left = held.right = held.jump = false }
   window.addEventListener("blur", release)
   root.querySelectorAll("[data-hold]").forEach((button) => {
     const key = button.dataset.hold
@@ -153,9 +163,22 @@ export default function (component) {
   })
   root.querySelectorAll("[data-do]").forEach((button) => { button.onclick = () => act(button.dataset.do) })
 
+  // Eigene Position an die anderen schicken (höchstens alle 400 ms und nur bei Änderung)
+  const share = () => {
+    if (!friends.length) return
+    const now = Date.now()
+    const where = [Math.round(p.x), Math.round(p.y), p.face]
+    if (now - (memory.sentAt || 0) > 400 && String(where) !== memory.sent) {
+      memory.sentAt = now
+      memory.sent = String(where)
+      setStateValue("pos", where)
+    }
+  }
+
   // --- Bewegung ---
   const update = (dt) => {
     time += dt
+    memory.time = time
     p.vx = ((held.right ? 1 : 0) - (held.left ? 1 : 0)) * 95
     if (p.vx) p.face = Math.sign(p.vx)
     if (held.jump && p.ground) { p.vy = -215; p.ground = false }
@@ -317,6 +340,28 @@ export default function (component) {
         text(line, bx, 124, 11, "#fff")
       }
     })
+    // Mitspieler: gleiten weich zur zuletzt gemeldeten Stelle
+    friends.forEach((f) => {
+      if (f.place) return
+      const at = memory.friends[f.id] || (memory.friends[f.id] = { x: f.x, y: f.y })
+      const dx = f.x - at.x
+      at.x += dx * 0.08
+      at.y += (f.y - at.y) * 0.2
+      const walk = Math.abs(dx) > 2 ? [1, 0, 2, 0][Math.floor(time * 9) % 4] : 0
+      person(f.images, at.x - cam, at.y, f.face, walk)
+      text(f.name, at.x - cam, at.y - 21, 10, "#5ff2ff")
+    })
+    // Wer in einem Gebäude ist, steht als Hinweis darüber
+    for (const s of STATIONS) {
+      const inside = friends.filter((f) => f.place === s.id).map((f) => f.name)
+      const sign = data.signs[s.id]
+      if (sign) {
+        const x = s.x + s.w / 2 - cam
+        rect(x - 17, 44, 34, 18, Math.floor(time * 3) % 2 ? "#ff3d81" : "#12082a")
+        text(sign, x, 58, 16, "#ffd93b")
+      }
+      if (inside.length) text(inside.join(", ") + " ist hier", s.x + s.w / 2 - cam, sign ? 40 : 60, 10, "#5ff2ff")
+    }
     person(hero, p.x - cam, p.y, p.face, frame)
     text(data.name, p.x - cam, p.y - 21, 10, "#ffd93b")
     if (near) text("[E] " + near.name + " betreten", W / 2, GROUND + 24, 13, "#fff")
@@ -337,7 +382,7 @@ export default function (component) {
     }
     const dt = Math.min(0.033, (now - (last || now)) / 1000)
     last = now
-    if (!paused) update(dt)
+    if (!paused) { update(dt); share() }
     draw()
     request = requestAnimationFrame(loop)
   }
@@ -357,16 +402,34 @@ export default function (component) {
 _WORLD = st.components.v2.component("pippop_welt", html=HTML, css=CSS, js=JS)
 
 
-def world(name, look, on_enter):
-    """Zeigt die Welt. on_enter wird gerufen, wenn man etwas betritt (siehe entered())."""
+def world(name, look, on_enter, on_move, friends=(), signs=None):
+    """Zeigt die Welt.
+
+    on_enter: man betritt etwas (siehe entered()). on_move: neue Position (siehe position()).
+    friends: [(id, name, figur, x, y, blickrichtung, gebäude)]. signs: z. B. {"quiz": "1/2"}.
+    """
     frames, colors = avatar.frames(look)
     neighbours = []
     for neighbour_name, neighbour_look, x, walk_range, lines in NEIGHBOURS:
         pictures, neighbour_colors = avatar.frames(neighbour_look)
         neighbours.append({"name": neighbour_name, "frames": pictures, "colors": neighbour_colors,
                            "x": x, "range": walk_range, "lines": lines})
-    _WORLD(key="welt", on_enter_change=on_enter,
-           data={"name": name, "frames": frames, "colors": colors, "neighbours": neighbours})
+    others = []
+    for friend_id, friend_name, friend_look, x, y, face, place in friends:
+        pictures, friend_colors = avatar.frames(friend_look)
+        others.append({"id": friend_id, "name": friend_name, "frames": pictures, "colors": friend_colors,
+                       "x": x, "y": y, "face": face, "place": place})
+    _WORLD(key="welt", on_enter_change=on_enter, on_pos_change=on_move,
+           data={"name": name, "frames": frames, "colors": colors, "neighbours": neighbours,
+                 "friends": others, "signs": signs or {}})
+
+
+def position():
+    """Die zuletzt gemeldete eigene Position [x, y, blickrichtung]."""
+    value = st.session_state.get("welt")
+    if isinstance(value, dict):
+        return value.get("pos")
+    return getattr(value, "pos", None)
 
 
 def entered():

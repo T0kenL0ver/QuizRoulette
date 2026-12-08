@@ -13,6 +13,9 @@ TABLES = [
     "CREATE TABLE IF NOT EXISTS rematches (code TEXT PRIMARY KEY, next_code TEXT)",
     "CREATE TABLE IF NOT EXISTS ready (player_id INTEGER PRIMARY KEY)",
     "CREATE TABLE IF NOT EXISTS coop (code TEXT PRIMARY KEY, state TEXT)",
+    "CREATE TABLE IF NOT EXISTS worlds (code TEXT PRIMARY KEY, room TEXT, created REAL)",
+    "CREATE TABLE IF NOT EXISTS visitors (id INTEGER PRIMARY KEY, world TEXT, name TEXT, look TEXT,"
+    " x REAL DEFAULT 60, y REAL DEFAULT 152, face INTEGER DEFAULT 1, place TEXT DEFAULT '', last_seen REAL)",
     "CREATE TABLE IF NOT EXISTS highscores (name TEXT, mode TEXT, score INTEGER, day TEXT)",
     "CREATE TABLE IF NOT EXISTS starts (code TEXT PRIMARY KEY, start_at REAL)",
     "CREATE TABLE IF NOT EXISTS winners (code TEXT PRIMARY KEY, player_id INTEGER, name TEXT)",
@@ -25,6 +28,7 @@ NEW_COLUMNS = [
     ("seats", "lives", "INTEGER DEFAULT 6"),
     ("seats", "look", "TEXT DEFAULT '0,0,0,0'"),
     ("rooms", "mode", "TEXT DEFAULT 'multi'"),
+    ("rooms", "created", "REAL DEFAULT 0"),
 ]
 
 _prepared = set()  # Dateien, die in diesem Programmlauf schon eingerichtet wurden

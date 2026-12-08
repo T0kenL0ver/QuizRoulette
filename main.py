@@ -10,7 +10,7 @@ from html import escape
 
 import streamlit as st
 
-from my_first_app import avatar, components, database, lobby, records, rooms, world
+from my_first_app import avatar, components, database, lobby, records, rooms, world, worlds
 from my_first_app.hangman import (
     GOAL,
     MAX_LIVES,
@@ -98,6 +98,73 @@ def open_designer():
     s.designed = False
 
 
+def my_look_and_name():
+    return s.nick, s.look
+
+
+def ensure_world():
+    """Jeder steht in einer Welt: die aus dem Link, die bisherige oder eine neue."""
+    name, look = my_look_and_name()
+    if "visitor" in s and worlds.alive(db, s.visitor, name, look, s.get("place")):
+        return
+    code = s.get("world") or st.query_params.get("welt", "").strip().upper()
+    if code and not worlds.exists(db, code):
+        if "world" not in s:
+            s.error = f"Die Welt {code} gibt es nicht mehr. Du bist in einer neuen."
+            code = ""
+        else:
+            worlds.new_world(db, code)  # eigene Welt war kurz leer: wieder anlegen
+    visitor = worlds.enter(db, code, name, look) if code else None
+    if visitor is None:
+        if code:
+            s.error = f"Die Welt {code} ist voll. Du bist in einer neuen."
+        code = worlds.new_world(db)
+        visitor = worlds.enter(db, code, name, look)
+    s.world, s.visitor = code, visitor
+
+
+def join_world():
+    """Mit dem Code eines Freundes in dessen Welt wechseln."""
+    code = s.friend_code.strip().upper()
+    if code == s.world:
+        return
+    if not worlds.exists(db, code):
+        s.error = f"Keine Welt mit dem Code {code} gefunden."
+        return
+    visitor = worlds.enter(db, code, s.nick, s.look)
+    if visitor is None:
+        s.error = f"Die Welt {code} ist schon voll."
+        return
+    worlds.leave(db, s.visitor)
+    s.world, s.visitor = code, visitor
+    s.pop("error", None)
+
+
+def invite_url():
+    base = (st.context.url or PUBLIC_URL).split("?")[0].rstrip("/")
+    return f"{base}/?welt={s.world}"
+
+
+def enter_building(place):
+    """Gebäude betreten. Wartet bei Quiznight schon jemand, ist man direkt dabei."""
+    go(place)
+    waiting = worlds.waiting_quiz(db, s.world) if place == "quiz" else None
+    if waiting:
+        enter_room(waiting[0], waiting[1])
+
+
+def join_waiting():
+    waiting = worlds.waiting_quiz(db, s.world)
+    if waiting:
+        enter_room(waiting[0], waiting[1])
+
+
+def moved():
+    where = world.position()
+    if where:
+        worlds.move(db, s.visitor, *where)
+
+
 def go(place):
     """In ein Gebäude gehen. None = zurück in die Welt."""
     s.place = place
@@ -111,7 +178,7 @@ def world_entered():
     elif target == "rename":
         change_nick()
     elif target:
-        go(target)
+        enter_building(target)
 
 
 def set_nick():
@@ -135,6 +202,10 @@ def enter_room(code, mode):
         s.error = "Dieser Raum ist voll oder das Spiel läuft schon."
         return False
     s.pop("error", None)
+    if mode != "solo":
+        rooms.set_ready(db, player_id, True)  # wer eintritt, ist bereit
+        if "world" in s:
+            worlds.set_quiz(db, s.world, code)
     s.update(
         player_id=player_id, room=code, mode=mode, number=0, score=0, streak=0, best_streak=0,
         lives=MAX_LIVES, prev_lives=MAX_LIVES, results=[], fastest=None, started=False,
@@ -149,9 +220,10 @@ def play_solo():
 
 
 def create_duel(mode="multi"):
-    code = rooms.create_room(db, mode=mode)
-    if enter_room(code, mode):
-        st.query_params["raum"] = code
+    with rooms.LOCK:  # klicken beide gleichzeitig, landen sie trotzdem im selben Raum
+        waiting = worlds.waiting_quiz(db, s.world)
+        code = waiting[0] if waiting and waiting[1] == mode else rooms.create_room(db, mode=mode)
+        enter_room(code, mode)
 
 
 def join_duel():
@@ -173,9 +245,7 @@ def rematch():
     mode = s.mode
     rooms.leave_room(db, s.player_id)
     if mode != "solo":
-        code = rooms.rematch_room(db, s.room)
-        if enter_room(code, mode):
-            st.query_params["raum"] = code
+        enter_room(rooms.rematch_room(db, s.room), mode)
     else:
         play_solo()
 
@@ -184,14 +254,10 @@ def leave():
     """Raum verlassen und zurück ins Menü. Der Spitzname bleibt."""
     if "player_id" in s:
         rooms.leave_room(db, s.player_id)
-    keep = {key: s[key] for key in ("nick", "look", "designed", "place") if key in s}
+    keep = {key: s[key] for key in ("nick", "look", "designed", "place", "world", "visitor") if key in s}
     s.clear()
     s.update(keep)
     st.query_params.clear()
-
-
-def toggle_ready():
-    rooms.set_ready(db, s.player_id, s.player_id not in rooms.ready_players(db))
 
 
 def start_question():
@@ -377,38 +443,46 @@ def team():
 
 @st.fragment(run_every="1s")
 def waiting_room():
-    """Die Lobby: wer ist da, wer ist bereit, und der Countdown."""
+    """Die Lobby: 1/2, bis beide da sind, dann läuft der Countdown."""
     rooms.still_here(db, s.player_id)
     players = rooms.players_in(db, s.room)
-    ready = rooms.ready_players(db)
+    if len(players) < 2 and rooms.start_time(db, s.room):
+        rooms.cancel_start(db, s.room)
     start_at = rooms.try_start(db, s.room)
     if start_at and time.time() >= start_at:
-        begin_team() if s.mode == "coop" else start_question()
+        if s.mode == "coop":
+            begin_team()
+        else:
+            start_question()
         st.rerun()
     looks = rooms.looks(db, s.room)
-    st.html(lobby.slots_html([(name, player_id in ready, player_id == s.player_id, looks[player_id])
+    st.html(lobby.banner_html(f"SPIELER {len(players)}/2", "#2ecc71" if len(players) == 2 else "#fff"))
+    st.html(lobby.slots_html([(name, True, player_id == s.player_id, looks[player_id])
                               for player_id, name, *_ in players]))
     if start_at:
         st.html(lobby.banner_html(f"Start in {max(1, math.ceil(start_at - time.time()))} ..."))
-        return
-    if len(players) < 2:
-        st.caption("Warte auf die zweite Person ...")
-    i_am_ready = s.player_id in ready
-    st.button(
-        "Doch nicht bereit" if i_am_ready else "Ich bin bereit!",
-        key="ready", on_click=toggle_ready, type="secondary" if i_am_ready else "primary", width="stretch",
-    )
+    else:
+        st.caption("Warte auf die zweite Person. Sie muss in deiner Welt nur die Quiznight betreten.")
 
 
-def invite_link():
-    base = (st.context.url or PUBLIC_URL).split("?")[0].rstrip("/")
-    if "localhost" in base or "127.0.0.1" in base:
-        # Ein Raum auf deinem Computer ist von außen nicht erreichbar
-        st.warning("Du spielst gerade auf deinem Computer. Für Freunde nimm die Online-Version.")
-        st.link_button("Online spielen", PUBLIC_URL, width="stretch")
-        return
-    st.write("Schick diesen Link (Kasten antippen, dann aufs Kopieren-Symbol):")
-    st.code(f"{base}/?raum={s.room}", language=None, wrap_lines=True)
+@st.fragment(run_every="3s")
+def presence():
+    """Lebenszeichen, solange man in einem Gebäude ist, und leere Lobbys wegräumen."""
+    if "player_id" in s:
+        rooms.still_here(db, s.player_id)
+    ensure_world()
+    worlds.cleanup(db)
+
+
+@st.fragment(run_every="2s")
+def waiting_hint():
+    """Im Quiz-Menü: zeigt, wenn jemand aus der Welt auf dich wartet."""
+    waiting = worlds.waiting_quiz(db, s.world)
+    if waiting:
+        title = "Koop" if waiting[1] == "coop" else "Duell"
+        if st.button(f"{title}: 1/2 wartet. Mitmachen!", key="join_waiting", type="primary", width="stretch"):
+            join_waiting()
+            st.rerun()
 
 
 def show_toasts():
@@ -440,11 +514,29 @@ def design_screen():
     st.button("Fertig", key="done", on_click=finish_design, type="primary", width="stretch")
 
 
+@st.fragment(run_every="1s")
+def live_world():
+    """Die Welt, jede Sekunde mit den neuesten Positionen der Mitspieler."""
+    ensure_world()
+    worlds.cleanup(db)
+    friends = [v for v in worlds.visitors(db, s.world) if v[0] != s.visitor]
+    waiting = worlds.waiting_quiz(db, s.world)
+    world.world(s.nick, s.look, world_entered, moved, friends, {"quiz": "1/2"} if waiting else {})
+    if s.get("place") or "nick" not in s or not s.get("designed"):
+        st.rerun()  # ein Gebäude wurde betreten: ganze Seite wechseln
+
+
 def world_screen():
     st.html(lobby.world_style_html())
-    world.world(s.nick, s.look, world_entered)
+    components.kopieren(s.world, invite_url())
+    live_world()
+    with st.form("join_form", border=False):
+        st.text_input("Code eines Freundes", key="friend_code", max_chars=4)
+        st.form_submit_button("In seine Welt", on_click=join_world, width="stretch")
+    if "error" in s:
+        st.error(s.error)
     with st.expander("Schnellreise"):
-        st.button("Quiznight", key="go_quiz", on_click=go, args=("quiz",), width="stretch")
+        st.button("Quiznight", key="go_quiz", on_click=enter_building, args=("quiz",), width="stretch")
         st.button("Boutique", key="go_boutique", on_click=open_designer, width="stretch")
         st.button("Rekorde", key="go_records", on_click=go, args=("records",), width="stretch")
 
@@ -475,6 +567,7 @@ def menu_screen():
         st.button("Beitreten", key="join", on_click=join_duel, type="primary", width="stretch")
         st.button("Einladung ignorieren", key="ignore", on_click=ignore_invite, width="stretch")
         return
+    waiting_hint()
     st.button("Einzelspieler", key="solo", on_click=play_solo, type="primary", width="stretch")
     st.button("Mehrspieler: Duell", key="multi", on_click=create_duel, type="primary", width="stretch")
     st.button("Mehrspieler: Koop", key="coop", on_click=create_duel, args=("coop",), type="primary", width="stretch")
@@ -486,7 +579,8 @@ def lobby_screen():
     if s.mode == "coop":
         st.caption("Koop: Ihr ratet zusammen am selben Wort und teilt euch Herz und Punkte.")
     waiting_room()
-    invite_link()
+    st.write("Zum Einladen:")
+    components.kopieren(s.world, invite_url())
     st.button("Lobby verlassen", key="leave", on_click=leave, width="stretch")
 
 
@@ -616,6 +710,11 @@ if "player_id" in s and not rooms.room_exists(db, s.room):
     leave()
 
 s.setdefault("look", avatar.DEFAULT)
+ready_for_world = "nick" in s and s.get("designed")
+if ready_for_world:
+    s.setdefault("place", None)
+    ensure_world()
+    st.query_params["welt"] = s.world  # so findet man nach dem Neuladen zurück
 in_game = "player_id" in s and s.started
 if in_game and s.mode == "coop":
     pull_team()
@@ -629,6 +728,8 @@ if playing:
 elif in_world:
     world_screen()
 else:
+    if ready_for_world:
+        presence()
     st.html(lobby.style_html())
     with st.container(key="lobby"):
         if not in_game:
