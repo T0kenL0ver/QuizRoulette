@@ -4,24 +4,18 @@ Ablauf: Spitzname → Menü → (Lobby) → Spiel → Ergebnis mit Siegerpodest.
 """
 
 import math
-import random
 import time
-from datetime import date
 
 import streamlit as st
 
-from my_first_app import components, database, lobby, profiles, rooms
+from my_first_app import components, database, lobby, rooms
 from my_first_app.hangman import (
-    EXTRA_SECONDS,
     GOAL,
-    JOKERS,
     MAX_LIVES,
     RARITY_NAMES,
     SECONDS_PER_QUESTION,
-    TIMEOUT_COST,
     WRONG_ANSWER_COST,
     answer_bonus,
-    coins_for,
     combo_multiplier,
     hidden_letters,
     is_won,
@@ -30,7 +24,7 @@ from my_first_app.hangman import (
     speed_bonus,
 )
 from my_first_app.heart import heart_html
-from my_first_app.pixels import TOPIC_NAMES, icon_html, medal_html, race_html, stats_html, timer_html, word_html
+from my_first_app.pixels import TOPIC_NAMES, icon_html, race_html, stats_html, timer_html, word_html
 
 # Hier läuft das Spiel im Internet (wichtig für den Einladungs-Link)
 PUBLIC_URL = "https://quizroulette-2nasv6q8yh5tubqrvfevu6.streamlit.app"
@@ -53,7 +47,6 @@ def set_nick():
         return
     s.nick = name
     s.pop("error", None)
-    profiles.load(db, name)  # legt das Profil beim ersten Mal an
 
 
 def change_nick():
@@ -70,8 +63,7 @@ def enter_room(code, mode):
     s.pop("error", None)
     s.update(
         player_id=player_id, room=code, mode=mode, number=0, score=0, streak=0, best_streak=0,
-        lives=MAX_LIVES, prev_lives=MAX_LIVES, lowest_lives=MAX_LIVES, results=[], mistakes=0,
-        fastest=None, rare_solved=0, coins_earned=0, shield=False, started=False, rewarded=False,
+        lives=MAX_LIVES, prev_lives=MAX_LIVES, results=[], fastest=None, started=False,
         toasts=[], message="",
     )
     return True
@@ -79,12 +71,6 @@ def enter_room(code, mode):
 
 def play_solo():
     if enter_room(rooms.create_room(db), "solo"):
-        start_question()
-
-
-def play_daily():
-    # Das Datum als Startwert: alle bekommen heute dieselben Fragen
-    if enter_room(rooms.create_room(db, seed=date.today().isoformat()), "daily"):
         start_question()
 
 
@@ -115,8 +101,6 @@ def rematch():
         code = rooms.rematch_room(db, s.room)
         if enter_room(code, "multi"):
             st.query_params["raum"] = code
-    elif mode == "daily":
-        play_daily()
     else:
         play_solo()
 
@@ -137,11 +121,13 @@ def toggle_ready():
 
 
 def start_question():
-    """Buchstaben leeren und die Uhr starten."""
+    """Neue Frage: volles Herz, leerer Punkte-Topf, die Uhr startet."""
     s.started = True
     s.guessed = []
-    s.prev_lives = s.lives
+    s.lives = s.prev_lives = MAX_LIVES
+    s.pot = 0  # Punkte dieser Frage, gibt es nur, wenn sie gelöst wird
     s.message = ""
+    s.failed = False
     s.timed_out = False
     s.question_started = time.time()
     s.deadline = time.time() + SECONDS_PER_QUESTION
@@ -166,47 +152,39 @@ def solved_count():
 
 
 def question_over():
-    return s.lives <= 0 or s.timed_out or is_won(current()[0], s.guessed)
+    return s.failed or is_won(current()[0], s.guessed)
 
 
 def round_over():
-    """Im Duell: sobald es einen Sieger gibt. Alleine: Ziel erreicht oder K.O."""
+    """Im Duell: sobald es einen Sieger gibt. Alleine: Ziel erreicht."""
     if s.mode == "multi" and rooms.winner(db, s.room):
         return True
-    return s.lives <= 0 or solved_count() >= GOAL
+    return solved_count() >= GOAL
 
 
 def save():
     """Fortschritt speichern und im Duell prüfen, ob es vorbei ist."""
     if question_over() and len(s.results) == s.number:
-        word, _, rarity, _ = current()
-        solved = is_won(word, s.guessed)
-        s.results.append(solved)
-        if solved:
-            took = time.time() - s.question_started
-            s.fastest = took if s.fastest is None else min(s.fastest, took)
-            s.rare_solved += rarity == 3
-            coins = coins_for(rarity)
-            s.coins_earned += coins
-            profiles.add_coins(db, s.nick, coins)
-            s.toasts.append(f"+{coins} Münzen")
-    done = solved_count() >= GOAL or s.lives <= 0
-    rooms.save_progress(db, s.player_id, s.score, solved_count(), s.lives, done)
+        s.results.append(is_won(current()[0], s.guessed))
+    rooms.save_progress(db, s.player_id, s.score, solved_count(), s.lives, solved_count() >= GOAL)
     if s.mode == "multi":
         rooms.settle(db, s.room, GOAL)
 
 
 def finish_move(prev_lives):
-    """Nach jedem Zug: Gelöst? Dann Tempo-Bonus und das Herz ist wieder voll."""
+    """Nach jedem Zug: gelöst (Punkte gutschreiben) oder Herz leer (0 Punkte)?"""
     s.prev_lives = prev_lives
-    if s.lives > 0:
-        s.lowest_lives = min(s.lowest_lives, s.lives)
     word, _, rarity, _ = current()
-    if s.lives > 0 and is_won(word, s.guessed):
+    if s.lives <= 0:
+        s.failed = True
+        s.streak = 0
+    elif is_won(word, s.guessed):
         bonus = speed_bonus(s.deadline - time.time(), rarity)
-        s.score += bonus
-        s.toasts.append(f"Tempo-Bonus +{bonus}")
+        s.score += s.pot + bonus
+        s.toasts.append(f"+{s.pot + bonus} Punkte")
         s.lives = MAX_LIVES
+        took = time.time() - s.question_started
+        s.fastest = took if s.fastest is None else min(s.fastest, took)
     save()
 
 
@@ -216,20 +194,15 @@ def time_is_up():
         return True
     if question_over() or time.time() < s.deadline:
         return False
-    s.prev_lives = s.lives
-    s.lives = max(0, s.lives - TIMEOUT_COST)
-    if s.lives > 0:
-        s.lowest_lives = min(s.lowest_lives, s.lives)
     s.streak = 0
-    s.mistakes += 1
-    s.timed_out = True
+    s.failed = s.timed_out = True
     s.message = ""
     save()
     return True
 
 
 def hit(points):
-    s.score += points
+    s.pot += points
     s.streak += 1
     s.best_streak = max(s.best_streak, s.streak)
 
@@ -244,13 +217,9 @@ def guess(letter):
     s.message = ""
     if letter in word:
         hit(letter_points(word, letter, s.streak, rarity))
-    elif s.shield:
-        s.shield = False
-        s.message = "Das Schild hat den Fehler abgefangen."
     else:
         s.lives -= 1
         s.streak = 0
-        s.mistakes += 1
     finish_move(prev)
 
 
@@ -265,33 +234,12 @@ def solve():
         bonus = answer_bonus(word, s.guessed, rarity)
         s.guessed.extend(hidden_letters(word, s.guessed))
         hit(bonus)
-        s.message = f"Volltreffer! +{bonus} Bonus-Punkte."
+        s.message = "Volltreffer!"
     else:
         s.lives = max(0, s.lives - WRONG_ANSWER_COST)
         s.streak = 0
-        s.mistakes += 1
-        s.message = f"{answer} ist falsch. Das kostet {WRONG_ANSWER_COST} Leben."
+        s.message = f"{answer} ist falsch."
     finish_move(prev)
-
-
-def use_joker(kind):
-    """Joker gegen Münzen einsetzen."""
-    if time_is_up() or question_over():
-        return
-    name, _, cost = JOKERS[kind]
-    if kind == "shield" and s.shield:
-        return
-    if not profiles.spend(db, s.nick, cost):
-        s.message = "Nicht genug Münzen. Löse Fragen, um mehr zu verdienen."
-        return
-    s.toasts.append(f"{name} eingesetzt (−{cost} Münzen)")
-    if kind == "xray":
-        s.guessed.append(random.choice(hidden_letters(current()[0], s.guessed)))
-        finish_move(s.lives)
-    elif kind == "time":
-        s.deadline += EXTRA_SECONDS
-    else:
-        s.shield = True
 
 
 def key_pressed():
@@ -323,8 +271,8 @@ def race():
     if round_over():
         st.rerun()
     racers = [
-        (name, solved, lives, "K.O." if done and solved < GOAL else f"{score} P", player_id == s.player_id)
-        for player_id, name, score, solved, done, lives in rooms.players_in(db, s.room)
+        (name, solved, lives, f"{score} P", player_id == s.player_id)
+        for player_id, name, score, solved, _, lives in rooms.players_in(db, s.room)
     ]
     st.html(race_html(racers, GOAL, MAX_LIVES))
 
@@ -339,11 +287,8 @@ def waiting_room():
     if start_at and time.time() >= start_at:
         start_question()
         st.rerun()
-    st.html(lobby.slots_html([
-        (name, player_id in ready, player_id == s.player_id,
-         profiles.level_info(profiles.load(db, name)["xp"])[0])
-        for player_id, name, *_ in players
-    ]))
+    st.html(lobby.slots_html([(name, player_id in ready, player_id == s.player_id)
+                              for player_id, name, *_ in players]))
     if start_at:
         st.html(lobby.banner_html(f"Start in {max(1, math.ceil(start_at - time.time()))} ..."))
         return
@@ -385,39 +330,16 @@ def name_screen():
 
 
 def menu_screen():
-    profile = profiles.load(db, s.nick)
-    level, xp, needed = profiles.level_info(profile["xp"])
-    st.html(lobby.profile_html(s.nick, level, profiles.rank_name(level), xp, needed,
-                               profile["coins"], profile["wins"], profile["games"]))
-
+    st.html(lobby.hello_html(s.nick))
     invite = st.query_params.get("raum")
     if invite:
         st.html(lobby.banner_html(f"Einladung: Raum {invite}", "#fff"))
         st.button("Beitreten", key="join", on_click=join_duel, type="primary", width="stretch")
         st.button("Einladung ignorieren", key="ignore", on_click=ignore_invite, width="stretch")
         return
-
-    st.button("Duell erstellen (zu zweit)", key="multi", on_click=create_duel, type="primary", width="stretch")
-    st.button("Einzelspieler", key="solo", on_click=play_solo, width="stretch")
-    today = profiles.daily_score(db, s.nick, date.today().isoformat())
-    label = f"Tagesquiz (heute: {today} Punkte)" if today is not None else "Tagesquiz: +100 XP Bonus"
-    st.button(label, key="daily", on_click=play_daily, width="stretch",
-              help=f"Jeden Tag neue Fragen, für alle gleich. Deine Serie: {profile['daily_streak']} Tage.")
-
-    unlocked = profiles.unlocked(db, s.nick)
-    with st.expander(f"Erfolge ({len(unlocked)}/{len(profiles.ACHIEVEMENTS)})"):
-        st.html(lobby.achievements_html(profiles.ACHIEVEMENTS, unlocked, medal_html))
-    with st.expander("So geht's"):
-        st.markdown(
-            "- Rate den Begriff Buchstabe für Buchstabe. Seltene Buchstaben (Q, X, Z ...) bringen mehr.\n"
-            "- Treffer hintereinander geben eine **Combo** bis x5. Schnell lösen gibt einen **Tempo-Bonus**.\n"
-            f"- Falscher Buchstabe −1 Leben, falsches Wort −{WRONG_ANSWER_COST}, Zeit um −{TIMEOUT_COST}.\n"
-            "- Jede richtige Antwort füllt dein Herz wieder auf und gibt **Münzen**.\n"
-            "- Münzen kaufen **Joker**: Röntgen, Zeit+ und Schild.\n"
-            "- Im Duell gewinnt, wer zuerst 5 richtig hat oder als Letzter noch Leben hat.\n"
-            "- Am Computer kannst du einfach tippen. Enter geht zur nächsten Frage."
-        )
-    st.button(f"Nicht {s.nick}? Namen ändern", key="rename", on_click=change_nick, type="tertiary")
+    st.button("Einzelspieler", key="solo", on_click=play_solo, type="primary", width="stretch")
+    st.button("Mehrspieler", key="multi", on_click=create_duel, type="primary", width="stretch")
+    st.button("Namen ändern", key="rename", on_click=change_nick, type="tertiary")
 
 
 def lobby_screen():
@@ -428,11 +350,10 @@ def lobby_screen():
 
 
 def game_screen():
-    st.html(lobby.game_style_html())
-    show_toasts()
     word, topic, rarity, question = current()
+    st.html(lobby.game_style_html(topic))
+    show_toasts()
     over = question_over()
-    profile = profiles.load(db, s.nick)
 
     if s.mode == "multi":
         race()
@@ -444,17 +365,16 @@ def game_screen():
         '<div style="display:flex;gap:10px;align-items:center">'
         f"{heart_html(s.lives, s.prev_lives, MAX_LIVES, size=6)}"
         '<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">'
-        + stats_html([("Punkte", s.score), ("Münzen", profile["coins"])])
-        + stats_html([("Combo", f"x{combo}" + (" FEUER" if combo >= 3 else "")),
-                      ("Schild", "AN" if s.shield else "aus")])
+        + stats_html([("Punkte", s.score), ("Im Topf", 0 if s.failed else s.pot)])
+        + stats_html([("Combo", f"x{combo}" + (" FEUER" if combo >= 3 else ""))])
         + "</div></div>"
     )
 
     with st.container(key="card"):
         st.html(
             f'<div style="display:flex;gap:12px;align-items:center">{icon_html(topic, size=5)}'
-            f'<div><div style="font:12px monospace;opacity:.75">Frage {s.number + 1} · {TOPIC_NAMES[topic]} · '
-            f"{RARITY_NAMES[rarity]} (x{rarity})</div><b>{question}</b></div></div>"
+            f'<div><div style="font-size:17px;opacity:.8">Frage {s.number + 1} · {TOPIC_NAMES[topic]} · '
+            f'{RARITY_NAMES[rarity]} (x{rarity})</div><div style="font-size:19px">{question}</div></div></div>'
         )
         st.html(word_html(word, s.guessed, reveal=over))
         if not over:
@@ -465,11 +385,11 @@ def game_screen():
 
     if over:
         if is_won(word, s.guessed):
-            st.success(f"Richtig: {word}! Dein Herz ist wieder voll.")
+            st.success(f"Richtig: {word}!")
         elif s.timed_out:
-            st.error(f"Zeit abgelaufen. Die Antwort war {word}.")
+            st.error(f"Zeit abgelaufen: 0 Punkte. Die Antwort war {word}.")
         else:
-            st.error(f"Die Antwort war {word}.")
+            st.error(f"0 Punkte. Die Antwort war {word}.")
         st.button("Nächste Frage (Enter)", key="next", on_click=next_question, type="primary", width="stretch")
     else:
         with st.container(key="keys", gap="xxsmall"):
@@ -478,28 +398,12 @@ def game_screen():
                     for letter in row:
                         st.button(letter, key=f"letter_{letter}", on_click=guess, args=(letter,),
                                   disabled=letter in s.guessed, width="stretch")
-        with st.container(key="jokers", horizontal=True, wrap=False, gap="xsmall"):
-            for kind, (name, text, cost) in JOKERS.items():
-                st.button(f"{name} {cost}", key=f"joker_{kind}", on_click=use_joker, args=(kind,),
-                          help=f"{text} (kostet {cost} Münzen)", width="stretch",
-                          disabled=profile["coins"] < cost or (kind == "shield" and s.shield))
         with st.form("solve_form", clear_on_submit=True, border=False):
             st.text_input("Ganzes Wort raten", key="answer")
             st.form_submit_button(f"Lösen (falsch = −{WRONG_ANSWER_COST} Leben)", on_click=solve, width="stretch")
 
     components.tasten(key_pressed)
     st.button("Runde abbrechen", key="quit", on_click=leave, type="tertiary")
-
-
-def reward():
-    """Ergebnis einmal ins Profil eintragen."""
-    won_by = rooms.winner(db, s.room) if s.mode == "multi" else None
-    won = (won_by[0] == s.player_id) if won_by else (s.mode != "multi" and solved_count() >= GOAL)
-    return profiles.record_game(db, s.nick, {
-        "mode": s.mode, "won": won, "reason": won_by[2] if won_by else "",
-        "solved": solved_count(), "mistakes": s.mistakes, "best_combo": s.best_streak,
-        "fastest": s.fastest, "rare_solved": s.rare_solved, "score": s.score, "lowest_lives": s.lowest_lives,
-    })
 
 
 def podium_players(won_by):
@@ -517,53 +421,21 @@ def podium_players(won_by):
 
 def result_screen():
     show_toasts()
-    if not s.rewarded:
-        s.summary = reward()
-        s.rewarded = True
-    summary = s.summary
-
     if s.mode == "multi":
         won_by = rooms.winner(db, s.room)
         i_won = bool(won_by) and won_by[0] == s.player_id
         title = "DU HAST GEWONNEN!" if i_won else f"{won_by[1] if won_by else 'Niemand'} GEWINNT"
         components.podium(title, podium_players(won_by), confetti=i_won)
-        reason = won_by[2] if won_by else ""
-        if reason == "ko":
-            st.caption("Entschieden durch K.O.: Nur noch eine Person hatte Leben.")
-        elif reason == "weg":
+        if won_by and won_by[2] == "weg":
             st.caption("Entschieden, weil die andere Person das Spiel verlassen hat.")
-    elif solved_count() >= GOAL:
+    else:
         components.podium("GESCHAFFT!", [{"name": s.nick, "place": 1, "shirt": lobby.SHIRTS[0], "me": True}],
                           confetti=True)
-    else:
-        st.html(lobby.banner_html("K.O.", "#e74c3c"))
-        st.html(heart_html(0, 0, MAX_LIVES, size=7))
 
     fastest = f"{s.fastest:.1f} s" if s.fastest is not None else "–"
-    st.html(stats_html([("Richtig", f"{solved_count()}/{GOAL}"), ("Fehler", s.mistakes),
-                        ("Beste Combo", s.best_streak), ("Schnellste", fastest)]))
-    st.html(stats_html([("Punkte", s.score), ("XP", f"+{summary['xp']}"),
-                        ("Münzen", f"+{s.coins_earned + summary['coins']}")]))
-
-    profile = summary["profile"]
-    level, xp, needed = profiles.level_info(profile["xp"])
-    if summary["level_after"] > summary["level_before"]:
-        st.html(lobby.banner_html(f"LEVEL UP! Level {level}", "#2ecc71"))
-    st.html(lobby.profile_html(s.nick, level, profiles.rank_name(level), xp, needed,
-                               profile["coins"], profile["wins"], profile["games"]))
-    if s.mode == "daily":
-        st.caption(f"Tagesquiz-Serie: {profile['daily_streak']} Tage"
-                   + (" (+100 XP Tagesbonus)" if summary["first_daily"] else " (heute schon gezählt)"))
-
-    titles = {key: (title, text) for key, title, text in profiles.ACHIEVEMENTS}
-    for key in summary["new"]:
-        title, text = titles[key]
-        st.html(
-            '<div style="display:flex;gap:10px;align-items:center;border:3px solid #ffd93b;padding:8px;'
-            f'font-family:monospace">{medal_html(title, True, 5)}<div><b>NEUER ERFOLG: {title}</b><br>'
-            f'<span style="font-size:12px">{text}</span></div></div>'
-        )
-
+    st.html(stats_html([("Punkte", s.score), ("Richtig", f"{solved_count()}/{GOAL}"),
+                        ("Verpasst", s.results.count(False))]))
+    st.html(stats_html([("Beste Combo", s.best_streak), ("Schnellste", fastest)]))
     st.button("Revanche" if s.mode == "multi" else "Nochmal spielen", key="rematch",
               on_click=rematch, type="primary", width="stretch")
     st.button("Hauptmenü", key="leave", on_click=leave, width="stretch")
@@ -578,7 +450,9 @@ if "player_id" in s and not rooms.room_exists(db, s.room):
     leave()
 
 in_game = "player_id" in s and s.started
-if in_game and not round_over():
+playing = in_game and not round_over()
+components.musik("spiel" if playing else "sieg" if in_game else "menu")
+if playing:
     game_screen()
 else:
     st.html(lobby.style_html())

@@ -1,9 +1,10 @@
-"""Zwei kleine Browser-Bausteine mit etwas JavaScript.
+"""Drei kleine Browser-Bausteine mit etwas JavaScript.
 
 Python allein kann im Browser keine Tasten abfangen. Darum steckt hier ein
 kleines Stück JavaScript (Ausnahme von der Regel "nur Python"):
 - tasten(): echte Tastatur am Computer. A bis Z rät, Enter geht weiter.
 - podium(): das Siegerpodest. Leertaste oder Antippen lässt die Figur springen.
+- musik(): Chiptune-Musik, direkt im Browser erzeugt.
 """
 
 import streamlit as st
@@ -39,7 +40,7 @@ export default function (component) {
 
 PODIUM_CSS = """
 .scene { position:relative; height:330px; overflow:hidden; user-select:none; cursor:pointer;
-         font-family:monospace; color:#fff; touch-action:manipulation; }
+         font-family:"VT323", monospace; color:#fff; touch-action:manipulation; }
 .title { text-align:center; font-weight:bold; font-size:22px; color:#ffd93b; text-shadow:3px 3px 0 #000;
          padding-top:6px; }
 .stage { position:absolute; left:0; right:0; bottom:28px; display:flex; justify-content:center;
@@ -190,6 +191,97 @@ export default function (component) {
 }
 """
 
+MUSIC_CSS = """
+.musik { background:#12083a; color:#fff; border:3px solid #fff; box-shadow:0 4px 0 #000; padding:4px 12px;
+         font-family:"VT323", monospace; font-size:14px; cursor:pointer; }
+"""
+
+# Eigene kleine Chiptune-Melodien, im Browser erzeugt (keine Musikdateien).
+# Zahlen sind Halbtöne über dem Grundton A, null ist eine Pause.
+MUSIC_JS = """
+const TRACKS = {
+  menu:  { step: 0.21, lead: [12,null,16,19,null,16,14,null, 10,null,14,17,null,14,12,null,
+                              8,null,12,15,null,19,17,15, 14,null,10,null,14,17,19,null],
+           bass: [0,-2,-4,-2] },
+  spiel: { step: 0.15, lead: [12,15,19,15,12,15,20,19, 10,14,17,14,10,14,19,17,
+                              8,12,15,12,8,12,17,15, 7,11,14,17,19,17,14,11],
+           bass: [0,-2,-4,-5] },
+  sieg:  { step: 0.14, lead: [12,12,12,16,19,null,16,19, 24,null,19,null,24,null,null,null,
+                              17,17,17,21,24,null,21,24, 26,24,23,21,19,null,null,null],
+           bass: [3,3,8,10] },
+}
+
+function player() {
+  if (window.herzMusik) return window.herzMusik
+  const m = { ctx: null, mode: "menu", step: 0, next: 0, on: localStorage.getItem("herzMusik") !== "aus" }
+
+  const tone = (semitone, when, length, type, volume) => {
+    const osc = m.ctx.createOscillator()
+    const gain = m.ctx.createGain()
+    osc.type = type
+    osc.frequency.value = 220 * Math.pow(2, semitone / 12)
+    gain.gain.setValueAtTime(volume, when)
+    gain.gain.exponentialRampToValueAtTime(0.001, when + length)
+    osc.connect(gain).connect(m.ctx.destination)
+    osc.start(when)
+    osc.stop(when + length)
+  }
+
+  // Plant die nächsten Töne immer ein Stück im Voraus
+  setInterval(() => {
+    if (!m.ctx || !m.on || m.ctx.state !== "running") return
+    const track = TRACKS[m.mode]
+    if (m.next < m.ctx.currentTime) m.next = m.ctx.currentTime + 0.05
+    while (m.next < m.ctx.currentTime + 0.4) {
+      const i = m.step % track.lead.length
+      const note = track.lead[i]
+      if (note !== null) tone(note, m.next, track.step * 1.4, "square", 0.025)
+      const root = track.bass[Math.floor(i / 8)]
+      if (i % 2 === 0) tone(root - 12 + (i % 4 === 2 ? 12 : 0), m.next, track.step * 1.6, "triangle", 0.09)
+      m.step += 1
+      m.next += track.step
+    }
+  }, 100)
+
+  // Browser erlauben Ton erst nach einem Klick oder Tastendruck
+  m.wake = () => {
+    if (!m.on) return
+    if (!m.ctx) m.ctx = new (window.AudioContext || window.webkitAudioContext)()
+    if (m.ctx.state === "suspended") m.ctx.resume()
+  }
+  window.addEventListener("pointerdown", m.wake, true)
+  window.addEventListener("keydown", m.wake, true)
+  window.herzMusik = m
+  return m
+}
+
+export default function (component) {
+  const { data, parentElement } = component
+  const m = player()
+  if (m.mode !== data.mode) {
+    m.mode = data.mode
+    m.step = 0
+  }
+  const button = parentElement.querySelector(".musik")
+  const label = () => { button.textContent = m.on ? "MUSIK: AN" : "MUSIK: AUS" }
+  button.onpointerdown = (event) => event.stopPropagation()
+  button.onclick = () => {
+    // Beim allerersten Klick läuft noch kein Ton: dann starten statt ausschalten
+    if (m.on && !m.ctx) m.wake()
+    else {
+      m.on = !m.on
+      localStorage.setItem("herzMusik", m.on ? "an" : "aus")
+      if (m.on) m.wake()
+      else if (m.ctx) m.ctx.suspend()
+    }
+    label()
+  }
+  label()
+}
+"""
+
+_MUSIK = st.components.v2.component(
+    "herzschlag_musik", html='<button class="musik" type="button"></button>\n', css=MUSIC_CSS, js=MUSIC_JS)
 _TASTEN = st.components.v2.component("herzschlag_tasten", html="<span></span>\n", js=KEYS_JS)
 _PODIUM = st.components.v2.component("herzschlag_podium", html='<div class="podium-root"></div>\n', css=PODIUM_CSS, js=PODIUM_JS)
 
@@ -212,3 +304,8 @@ def pressed_key():
 def podium(title, players, confetti):
     """players: [{"name", "place" (1-3), "shirt" (Farbe), "me" (True/False)}]."""
     _PODIUM(key="podium", data={"title": title, "players": players, "confetti": confetti})
+
+
+def musik(mode):
+    """Hintergrundmusik mit An/Aus-Knopf. mode: "menu", "spiel" oder "sieg"."""
+    _MUSIK(key="musik", data={"mode": mode})

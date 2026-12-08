@@ -2,20 +2,11 @@
 
 GOAL = 5  # so viele richtige Antworten braucht man zum Sieg
 SECONDS_PER_QUESTION = 45
-EXTRA_SECONDS = 15  # Joker "Zeit+"
-MAX_LIVES = 6
-TIMEOUT_COST = 2  # Leben, wenn die Zeit abläuft
+MAX_LIVES = 6  # pro Frage: ist das Herz leer, gibt die Frage 0 Punkte
 WRONG_ANSWER_COST = 2  # Leben bei falsch geratenem Wort
 MAX_COMBO = 5
 ANSWER_BONUS = 25  # Punkte pro noch verdecktem Buchstaben
 RARITY_NAMES = {1: "bekannt", 2: "selten", 3: "sehr selten"}
-
-# Joker kosten Münzen: (Name, was er tut, Preis)
-JOKERS = {
-    "xray": ("Röntgen", "deckt einen Buchstaben auf", 30),
-    "time": ("Zeit+", f"+{EXTRA_SECONDS} Sekunden", 20),
-    "shield": ("Schild", "der nächste falsche Buchstabe kostet nichts", 25),
-}
 
 
 def letter_value(letter):
@@ -60,11 +51,6 @@ def answer_bonus(word, guessed, rarity):
 def speed_bonus(seconds_left, rarity):
     """Je schneller gelöst, desto mehr: 2 Punkte pro übrige Sekunde, mal Seltenheit."""
     return 2 * max(0, int(seconds_left)) * rarity
-
-
-def coins_for(rarity):
-    """Münzen für eine gelöste Frage."""
-    return 10 * rarity
 
 
 def normalize(text):

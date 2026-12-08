@@ -29,5 +29,5 @@ I am a Python beginner. Please follow these rules in this project.
 
 ## Exception: a little JavaScript
 - `src/my_first_app/components.py` contains a little JavaScript. Python can't read
-  key presses in the browser (letters, Enter, space to jump on the podium).
+  key presses in the browser (letters, Enter, space to jump) or make live music.
   Everything else stays Python.

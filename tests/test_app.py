@@ -4,12 +4,12 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from my_first_app import database, lobby, profiles, rooms
+from my_first_app import database, lobby, rooms
 from my_first_app.hangman import (
     GOAL, MAX_LIVES, answer_bonus, combo_multiplier, letter_points, normalize, show_word, speed_bonus,
 )
 from my_first_app.heart import PIXEL_ART, heart_html, pixel_groups
-from my_first_app.pixels import ICONS, race_html, timer_html, word_html
+from my_first_app.pixels import ICONS, TOPIC_NAMES, race_html, timer_html, word_html
 from my_first_app.questions import QUESTIONS
 
 MAIN = str(Path(__file__).parent.parent / "main.py")
@@ -36,7 +36,7 @@ def test_normalize():
 
 def test_questions_are_playable():
     answers = [answer for answer, *_ in QUESTIONS]
-    assert len(QUESTIONS) >= 120
+    assert len(QUESTIONS) >= 300
     assert len(answers) == len(set(answers))  # keine doppelten Antworten
     for answer, topic, rarity, question in QUESTIONS:
         assert answer.isalpha() and answer.isascii() and answer.isupper()
@@ -70,55 +70,15 @@ def test_word_tiles_hide_letters():
 
 
 def test_player_names_cannot_inject_html():
-    assert "<b>" not in lobby.slots_html([("<b>x", True, False, 1)])
+    assert "<b>" not in lobby.slots_html([("<b>x", True, False)])
     assert "<b>" not in race_html([("<b>x", 1, 3, "<b>", True)], GOAL, MAX_LIVES)
-    assert "<b>" not in lobby.profile_html("<b>x", 1, "Anfänger", 0, 200, 60, 0, 0)
+    assert "<b>" not in lobby.hello_html("<b>x")
 
 
-# --- Profile, Level und Erfolge ---
-
-def test_levels_get_longer():
-    assert profiles.level_info(0) == (1, 0, 200)
-    assert profiles.level_info(200) == (2, 0, 300)
-    assert profiles.level_info(550) == (3, 50, 400)
-    assert profiles.rank_name(1) == "Anfänger" and profiles.rank_name(5) == "Profi"
-
-
-def test_profile_coins_and_achievements(tmp_path):
-    db = database.connect(str(tmp_path / "app.db"))
-    assert profiles.load(db, "Ada")["coins"] == profiles.START_COINS
-    assert profiles.load(db, "ada")["coins"] == profiles.START_COINS  # Groß/klein egal
-    assert profiles.spend(db, "Ada", 50)
-    assert not profiles.spend(db, "Ada", 50)  # nur noch 10 übrig
-    assert profiles.unlock(db, "Ada", "blitz")
-    assert not profiles.unlock(db, "Ada", "blitz")  # nur einmal
-
-
-def summary(**changes):
-    base = {"mode": "multi", "won": True, "reason": "ziel", "solved": 5, "mistakes": 0, "best_combo": 5,
-            "fastest": 5.0, "rare_solved": 1, "score": 400, "lowest_lives": 6}
-    return base | changes
-
-
-def test_record_game_gives_xp_coins_and_achievements(tmp_path):
-    db = database.connect(str(tmp_path / "app.db"))
-    result = profiles.record_game(db, "Ada", summary())
-    assert result["xp"] == 400 // 10 + 20 * 5 + 100
-    assert result["profile"]["wins"] == 1 and result["profile"]["games"] == 1
-    assert {"erster_sieg", "makellos", "blitz", "combo", "seltenheit"} <= set(result["new"])
-    again = profiles.record_game(db, "Ada", summary())
-    assert "erster_sieg" not in again["new"]  # Erfolge gibt es nur einmal
-
-
-def test_daily_streak(tmp_path):
-    db = database.connect(str(tmp_path / "app.db"))
-    for day in (1, 2, 3):
-        result = profiles.record_game(db, "Ada", summary(mode="daily", won=False), today=date(2026, 1, day))
-        assert result["first_daily"]
-    assert result["profile"]["daily_streak"] == 3 and "tagesserie" in result["new"]
-    second_try = profiles.record_game(db, "Ada", summary(mode="daily", won=False), today=date(2026, 1, 3))
-    assert not second_try["first_daily"]
-    assert profiles.daily_score(db, "Ada", "2026-01-03") == 400  # der erste Versuch zählt
+def test_every_topic_has_icon_name_and_colour():
+    for topic in {q[1] for q in QUESTIONS}:
+        assert topic in ICONS and topic in TOPIC_NAMES
+        assert lobby.ACCENTS[topic] in lobby.game_style_html(topic)
 
 
 # --- Räume ---
@@ -161,16 +121,12 @@ def started_room(db):
     return code, ada, bo
 
 
-def test_settle_goal_ko_and_gone(tmp_path):
+def test_settle_goal_and_gone(tmp_path):
     db = database.connect(str(tmp_path / "app.db"))
     code, ada, bo = started_room(db)
     assert rooms.settle(db, code, GOAL) is None
     rooms.save_progress(db, ada, 300, GOAL, 6, True)
     assert rooms.settle(db, code, GOAL) == (ada, "Ada", "ziel")
-
-    code, ada, bo = started_room(db)
-    rooms.save_progress(db, bo, 50, 1, 0, True)  # Bo ist K.O.
-    assert rooms.settle(db, code, GOAL) == (ada, "Ada", "ko")
 
     code, ada, bo = started_room(db)
     rooms.leave_room(db, bo)  # Bo verlässt das Spiel
@@ -230,25 +186,28 @@ def test_name_is_needed_first(tmp_path, monkeypatch):
     assert "Spitznamen" in app.error[0].value
     app.text_input(key="nick_input").set_value("Ada")
     app.button[0].click().run()
-    assert app.button(key="solo") and app.button(key="daily")
+    assert app.button(key="solo") and app.button(key="multi")
+    assert not app.expander  # keine Erfolge, keine Anleitung mehr
 
 
 def test_letter_guess_and_quit(tmp_path, monkeypatch):
     app = solo(tmp_path, monkeypatch)
     letter = answer_of(app)[0]
     app.button(key=f"letter_{letter}").click().run()
-    assert app.session_state["score"] > 0
+    assert app.session_state["pot"] > 0 or app.session_state["score"] > 0
     app.button(key="quit").click().run()
     assert app.button(key="solo")  # zurück im Menü, Name bleibt
 
 
-def test_wrong_answer_then_heart_is_full_again(tmp_path, monkeypatch):
+def test_failed_question_gives_zero_points_and_game_goes_on(tmp_path, monkeypatch):
     app = solo(tmp_path, monkeypatch)
-    solve(app, "FALSCH")
-    assert app.session_state["lives"] == MAX_LIVES - 2
-    solve(app, answer_of(app))
-    assert app.session_state["lives"] == MAX_LIVES
-    assert app.session_state["coins_earned"] > 0
+    app.button(key=f"letter_{answer_of(app)[0]}").click().run()
+    for _ in range(3):  # 3 x falsches Wort = Herz leer
+        solve(app, "FALSCH")
+    assert app.session_state["score"] == 0
+    assert app.session_state["results"] == [False]
+    app.button(key="next").click().run()
+    assert app.session_state["lives"] == MAX_LIVES  # neue Frage, volles Herz
 
 
 def test_time_runs_out(tmp_path, monkeypatch):
@@ -256,53 +215,24 @@ def test_time_runs_out(tmp_path, monkeypatch):
     app.session_state["deadline"] = time.time() - 1
     app.run()
     assert not app.exception
-    assert app.session_state["lives"] == MAX_LIVES - 2
-    assert "Zeit abgelaufen" in app.error[0].value
+    assert app.session_state["score"] == 0
+    assert "Zeit abgelaufen: 0 Punkte" in app.error[0].value
+    app.button(key="next").click().run()
+    assert app.session_state["number"] == 1
 
 
-def test_jokers(tmp_path, monkeypatch):
+def test_no_jokers(tmp_path, monkeypatch):
     app = solo(tmp_path, monkeypatch)
-    db = database.connect()
-    app.button(key="joker_xray").click().run()
-    assert len(app.session_state["guessed"]) == 1
-    assert profiles.load(db, "Ada")["coins"] == profiles.START_COINS - 30
-
-    app.button(key="joker_shield").click().run()
-    assert app.session_state["shield"]
-    wrong = next(c for c in "QXJYVZKW" if c not in answer_of(app))
-    app.button(key=f"letter_{wrong}").click().run()
-    assert app.session_state["lives"] == MAX_LIVES  # Schild hat den Fehler abgefangen
-    assert not app.session_state["shield"]
-    assert app.button(key="joker_time").disabled  # nur noch 5 Münzen
+    assert not [b for b in app.button if (b.key or "").startswith("joker")]
 
 
-def test_solo_goal_gives_podium_and_rewards(tmp_path, monkeypatch):
+def test_solo_goal_gives_podium_and_replay(tmp_path, monkeypatch):
     app = solo(tmp_path, monkeypatch)
     for number in range(GOAL):
         win_question(app, last=number == GOAL - 1)
-    assert not app.exception
-    assert app.button(key="rematch")
-    profile = profiles.load(database.connect(), "Ada")
-    assert profile["games"] == 1 and profile["xp"] > 0
-
+    assert app.session_state["score"] > 0
     app.button(key="rematch").click().run()
-    assert app.session_state["score"] == 0 and app.session_state["lives"] == MAX_LIVES
-
-
-def test_solo_knock_out(tmp_path, monkeypatch):
-    app = solo(tmp_path, monkeypatch)
-    for _ in range(3):  # 3 x falsch = 0 Leben
-        solve(app, "FALSCH")
-    assert app.session_state["results"] == [False]
-    assert app.button(key="rematch")
-
-
-def test_daily_quiz(tmp_path, monkeypatch):
-    app = solo(tmp_path, monkeypatch, mode="daily")
-    assert app.session_state["mode"] == "daily"
-    for _ in range(3):
-        solve(app, "FALSCH")
-    assert profiles.daily_score(database.connect(), "Ada", date.today().isoformat()) is not None
+    assert app.session_state["score"] == 0 and app.session_state["number"] == 0
 
 
 def two_players(tmp_path, monkeypatch):
@@ -337,17 +267,17 @@ def test_first_with_five_right_wins(tmp_path, monkeypatch):
     assert not first.exception and not second.exception
     assert rooms.winner(database.connect(), first.session_state["room"])[1] == "Ada"
     assert first.button(key="rematch") and second.button(key="rematch")
-    assert profiles.load(database.connect(), "Ada")["wins"] == 1
 
 
-def test_opponent_knocked_out_ends_the_game(tmp_path, monkeypatch):
+def test_failing_does_not_end_the_duel(tmp_path, monkeypatch):
     first, second = two_players(tmp_path, monkeypatch)
     begin_race(first, second)
     for _ in range(3):
         solve(second, "FALSCH")
     first.run()
-    assert rooms.winner(database.connect(), first.session_state["room"])[1:] == ("Ada", "ko")
-    assert first.button(key="rematch")  # Ada sieht sofort das Podest
+    assert rooms.winner(database.connect(), first.session_state["room"]) is None
+    second.button(key="next").click().run()  # Bo spielt einfach weiter
+    assert second.session_state["number"] == 1
 
 
 def test_opponent_leaving_ends_the_game(tmp_path, monkeypatch):

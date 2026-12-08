@@ -21,14 +21,15 @@ def question_order(db, rng):
 
     Beide Spieler bekommen dieselbe Reihenfolge.
     """
-    rows = db.execute("SELECT answer, rarity FROM questions ORDER BY answer").fetchall()
+    rows = db.execute("SELECT answer, rarity, topic FROM questions ORDER BY answer").fetchall()
     rng.shuffle(rows)
     first = []
     for level in LEVELS:
-        row = next(r for r in rows if r[1] == level)
+        used = {r[2] for r in first}  # jede der ersten Fragen hat ein anderes Thema
+        row = next(r for r in rows if r[1] == level and r[2] not in used)
         rows.remove(row)
         first.append(row)
-    return [answer for answer, _ in first + rows]
+    return [answer for answer, *_ in first + rows]
 
 
 def create_room(db, seed=None):
@@ -154,7 +155,10 @@ def winner(db, code):
 
 
 def settle(db, code, goal):
-    """Prüft, ob das Duell vorbei ist, und trägt dann den Sieger ein."""
+    """Prüft, ob das Duell vorbei ist, und trägt dann den Sieger ein.
+
+    Gewonnen hat, wer zuerst `goal` richtige hat. Geht jemand, gewinnt die andere Person.
+    """
     if winner(db, code) or start_time(db, code) is None:
         return winner(db, code)
     players = players_in(db, code)
@@ -162,13 +166,6 @@ def settle(db, code, goal):
         if solved >= goal:
             claim_win(db, code, player_id, name, "ziel")
             return winner(db, code)
-    still_playing = [p for p in players if not p[4]]
-    if len(still_playing) == 1:
-        # Nur noch einer spielt: der andere ist K.O. (noch da, aber fertig) oder weg
-        reason = "ko" if len(players) == 2 else "weg"
-        claim_win(db, code, still_playing[0][0], still_playing[0][1], reason)
-    elif not still_playing and players:
-        # Beide gleichzeitig K.O.: mehr richtige, dann mehr Punkte gewinnt
-        best = max(players, key=lambda p: (p[3], p[2]))
-        claim_win(db, code, best[0], best[1], "ko")
+    if len(players) == 1:
+        claim_win(db, code, players[0][0], players[0][1], "weg")
     return winner(db, code)

@@ -5,6 +5,8 @@ Antworten nur aus A bis Z: Umlaute ausgeschrieben (Ä = AE), keine Leerzeichen.
 Beim Raten darf man trotzdem "Grönland" oder "Strauß" tippen.
 """
 
+from my_first_app.questions_more import more_questions
+
 QUESTIONS = [
     # --- Erde ---
     ("CANBERRA", "erde", 1, "Wie heißt die Hauptstadt von Australien?"),
@@ -162,3 +164,7 @@ QUESTIONS = [
     ("STEIGBUEGEL", "koerper", 3, "Wie heißt der kleinste Knochen des Menschen? Er sitzt im Ohr."),
     ("HAEMOGLOBIN", "koerper", 3, "Welcher Stoff in den roten Blutkörperchen transportiert Sauerstoff?"),
 ]
+
+# Dazu kommen die Fragen aus questions_more.py. Doppelte Antworten zählen nur einmal.
+_known = {question[0] for question in QUESTIONS}
+QUESTIONS += [question for question in more_questions() if question[0] not in _known]

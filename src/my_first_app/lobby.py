@@ -1,4 +1,4 @@
-"""Die Lobby im Pixel-Stil: Paris an einem sonnigen Tag, Titel und Spieler-Plätze.
+"""Das Aussehen: bewegte Pixel-Hintergründe, Titel und Spieler-Plätze.
 
 Alles ist selbst aus kleinen Rechtecken gezeichnet, es gibt keine Bilddateien.
 """
@@ -20,26 +20,66 @@ def svg_url(width, height, parts, fit="xMidYMax slice"):
     return "data:image/svg+xml," + quote(svg)
 
 
+def blink(x, y, size, color, seconds, delay=0):
+    """Ein Pixel, das an- und ausgeht (Sterne, Lichter)."""
+    return (f"<rect x='{x}' y='{y}' width='{size}' height='{size}' fill='{color}'>"
+            f"<animate attributeName='opacity' values='1;.1;1' dur='{seconds}s' begin='-{delay}s' "
+            f"repeatCount='indefinite'/></rect>")
+
+
+def drift(parts, seconds, start, end):
+    """Lässt eine Gruppe von Rechtecken von links nach rechts wandern."""
+    return (f"<g>{''.join(parts)}<animateTransform attributeName='transform' type='translate' "
+            f"from='{start} 0' to='{end} 0' dur='{seconds}s' repeatCount='indefinite'/></g>")
+
+
+def firework(x, y, color, delay):
+    """Eine Rakete, die in acht Richtungen platzt."""
+    sparks = ""
+    for dx, dy in [(0, -9), (6, -6), (9, 0), (6, 6), (0, 9), (-6, 6), (-9, 0), (-6, -6)]:
+        sparks += (
+            f"<rect x='{x}' y='{y}' width='1.5' height='1.5' fill='{color}' opacity='0'>"
+            f"<animateTransform attributeName='transform' type='translate' values='0 0;{dx} {dy};{dx} {dy + 3}' "
+            f"keyTimes='0;.4;1' dur='3.6s' begin='{delay}s' repeatCount='indefinite'/>"
+            f"<animate attributeName='opacity' values='1;1;0;0' keyTimes='0;.25;.45;1' dur='3.6s' "
+            f"begin='{delay}s' repeatCount='indefinite'/></rect>"
+        )
+    return sparks
+
+
+def stars(count, width, height):
+    """Funkelnde Sterne, immer an denselben Stellen."""
+    return [blink((i * 47 + 13) % width, (i * 29 + 5) % height, 1 if i % 5 else 1.6,
+                  "#fff" if i % 3 else "#ffe9a8", 1.5 + i % 4 * 0.6, i % 7 * 0.4) for i in range(count)]
+
+
 def paris_url():
-    """160 x 100 Pixel: Himmel, Sonne, Wolken, Häuser, Eiffelturm, Park und Seine."""
+    """160 x 100 Pixel: Paris bei Sonnenuntergang, mit Sternen, Feuerwerk und Boot."""
     parts = []
-    # Himmel in Streifen, nach unten heller
-    for i, color in enumerate(["#3f9be8", "#55aaee", "#6dbaf2", "#8acbf5", "#a9dcf8", "#c9ebfb"]):
-        parts.append(rect(0, i * 14, 160, 14, color))
-    # Sonne
-    parts += [rect(92, 2, 8, 12, "#ffd93b"), rect(90, 4, 12, 8, "#ffd93b"), rect(93, 4, 4, 4, "#fff3a0")]
-    # Wolken
-    for x, y in [(14, 12), (48, 24), (108, 32)]:
-        parts += [rect(x, y + 3, 22, 4, "#ffffff"), rect(x + 4, y, 8, 3, "#ffffff"), rect(x + 13, y + 1, 5, 2, "#ffffff")]
-    # Pariser Häuser: helle Wand, graublaues Dach, Fenster
-    for x, height in [(0, 20), (17, 16), (34, 22), (112, 18), (129, 23), (146, 17)]:
+    sky = ["#12083a", "#241052", "#43186b", "#6d2177", "#a52f74", "#d94a64", "#f47a4f", "#ffb04a"]
+    for i, color in enumerate(sky):
+        parts.append(rect(0, i * 10.5, 160, 11, color))
+    parts += stars(45, 160, 40)
+    # Große Sonne mit Streifen
+    for y, half in enumerate([6, 10, 13, 15, 17, 18, 19, 20, 20, 20]):
+        parts.append(rect(80 - half, 48 + y * 3, half * 2, 2 if y > 4 else 3, "#ffd93b" if y < 5 else "#ff9a3c"))
+    parts += [firework(30, 22, "#ff5fa2", 0), firework(128, 16, "#5ff2ff", 1.2), firework(110, 40, "#ffe45f", 2.4)]
+    # Wolken ziehen vorbei
+    for y, seconds, x in [(14, 60, 0), (30, 90, 60), (44, 75, 110)]:
+        cloud = [rect(x, y + 3, 24, 3, "#b8508a"), rect(x + 5, y, 10, 3, "#d9709a")]
+        parts.append(drift(cloud, seconds, -x - 30, 190 - x))
+    # Häuser als Silhouetten mit leuchtenden Fenstern
+    for number, (x, height) in enumerate([(0, 24), (17, 18), (34, 27), (112, 21), (129, 29), (146, 19)]):
         top = 82 - height
-        parts += [rect(x, top, 16, height, "#f0dcb4"), rect(x + 1, top - 4, 14, 4, "#6b7f99")]
-        for wy in range(top + 3, 80, 6):
-            for wx in range(x + 2, x + 14, 4):
-                parts.append(rect(wx, wy, 2, 3, "#5a6b85"))
+        parts += [rect(x, top, 16, height, "#1c1236"), rect(x + 1, top - 4, 14, 4, "#2d1b4e")]
+        for row, wy in enumerate(range(top + 3, 80, 6)):
+            for column, wx in enumerate(range(x + 2, x + 14, 4)):
+                if (number + row + column) % 5 == 0:
+                    parts.append(blink(wx, wy, 2, "#ffd93b", 4, row + column))
+                else:
+                    parts.append(rect(wx, wy, 2, 3, "#ffb347" if (row * 3 + column + number) % 3 else "#3a2a5e"))
     # Eiffelturm
-    iron = "#5b4636"
+    iron = "#170d2b"
     parts += [rect(79, 14, 2, 8, iron), rect(78, 22, 4, 12, iron), rect(76, 34, 8, 3, iron)]
     for step in range(15):  # oberer Teil wird nach unten breiter
         y = 37 + step
@@ -50,14 +90,32 @@ def paris_url():
     for step in range(26):  # die vier Füße spreizen sich
         y = 56 + step
         parts += [rect(70 - step // 2, y, 5, 1, iron), rect(85 + step // 2, y, 5, 1, iron)]
-    parts += [rect(66, 66, 28, 3, iron)]
-    # Park, Bäume, Seine
-    parts += [rect(0, 82, 160, 8, "#5cb85c"), rect(0, 90, 160, 10, "#2f7fc1")]
-    for x in [6, 28, 46, 106, 124, 150]:
-        parts += [rect(x + 2, 80, 2, 5, "#6e4b2a"), rect(x, 74, 6, 7, "#2e8b45"), rect(x + 1, 72, 4, 2, "#2e8b45")]
-    for x, y in [(8, 93), (40, 96), (70, 92), (101, 95), (136, 93)]:
-        parts.append(rect(x, y, 9, 1, "#9fd0f0"))
+    parts += [rect(66, 66, 28, 3, iron), blink(79, 11, 2, "#ff3b3b", 1)]
+    for i, (x, y) in enumerate([(79, 24), (77, 35), (83, 42), (72, 53), (86, 53), (68, 67), (91, 67), (64, 76), (95, 76)]):
+        parts.append(blink(x, y, 1.4, "#fff6b0", 1.2, i * 0.3))
+    # Ufer, Seine mit Spiegelungen und ein Boot
+    parts += [rect(0, 82, 160, 6, "#140b28"), rect(0, 88, 160, 12, "#1b2a6b")]
+    for i in range(22):
+        parts.append(blink(58 + (i * 17) % 44, 89 + (i * 5) % 10, 1.5, "#ffb04a", 1.4, i * 0.2))
+    boat = [rect(0, 93, 18, 3, "#0b0618"), rect(4, 90, 9, 3, "#e74c3c"), rect(6, 91, 2, 1, "#ffd93b")]
+    parts.append(drift(boat, 26, -20, 170))
     return svg_url(160, 100, parts)
+
+
+def space_url(accent):
+    """Der Hintergrund beim Spielen: Weltall, Sternschnuppe und eine Neon-Stadt."""
+    parts = []
+    for i, color in enumerate(["#05031a", "#0a0626", "#100a33", "#170e40", "#22124d"]):
+        parts.append(rect(0, i * 40, 100, 41, color))
+    parts += stars(60, 100, 170)
+    comet = [rect(0, 30, 6, 1, "#8ad8ff"), rect(6, 30, 2, 1.4, "#fff")]
+    parts.append(drift(comet, 7, -40, 240))
+    for i in range(10):
+        x, height = i * 10, 12 + (i * 7) % 19
+        parts += [rect(x, 200 - height, 9, height, "#0b0620"), rect(x, 200 - height, 9, 0.8, accent)]
+        for row in range(3, height - 2, 4):
+            parts.append(blink(x + 2 + (i + row) % 4, 200 - height + row, 1.2, accent, 3, i + row * 0.3))
+    return svg_url(100, 200, parts)
 
 
 # Pixel-Schrift: 3 breit, 5 hoch
@@ -100,97 +158,93 @@ def figure_url(shirt):
 SHIRTS = ["#e74c3c", "#3d6db5"]
 
 
+def hello_html(name):
+    """Begrüßung im Menü: deine Figur hüpft."""
+    return (
+        "<style>@keyframes hop{50%{transform:translateY(-8px)}}</style>"
+        '<div style="text-align:center">'
+        f'<div style="height:72px;animation:hop .8s steps(3) infinite;background:url(&quot;{figure_url(SHIRTS[0])}'
+        '&quot;) center/contain no-repeat"></div>'
+        f'<div style="font-size:22px;margin-top:6px">Hallo {escape(name)}!</div></div>'
+    )
+
+
 def slots_html(players):
-    """Zwei Plätze. players: [(Name, bereit?, bist du es?, Level), ...]"""
+    """Zwei Plätze. players: [(Name, bereit?, bist du es?), ...]"""
     boxes = ""
     for number, shirt in enumerate(SHIRTS):
         taken = number < len(players)
-        name, is_ready, is_me, level = players[number] if taken else ("frei ...", False, False, 0)
+        name, is_ready, is_me = players[number] if taken else ("frei ...", False, False)
         status = "BEREIT" if is_ready else "nicht bereit" if taken else "wartet"
         border = "#2ecc71" if is_ready else "#fff"
         figure = figure_url(shirt if taken else "#555")
         boxes += (
-            f'<div style="flex:1;min-width:0;text-align:center;padding:8px;font-family:monospace;'
+            f'<div style="flex:1;min-width:0;text-align:center;padding:8px;'
             f'border:4px {"solid" if taken else "dashed"} {border};background:rgba(0,0,0,.2)">'
-            f'<div style="font-size:11px;opacity:.7">SPIELER {number + 1}{" (DU)" if is_me else ""}</div>'
+            f'<div style="font-size:15px;opacity:.7">SPIELER {number + 1}{" (DU)" if is_me else ""}</div>'
             f'<div style="height:60px;margin:6px 0;background:url(&quot;{figure}&quot;) center/contain no-repeat;'
             f'opacity:{1 if taken else 0.35}"></div>'
             f'<div style="font-weight:bold;overflow:hidden;white-space:nowrap">{escape(name)}</div>'
-            f'<div style="font-size:11px;opacity:.75">{f"Level {level}" if taken else "&nbsp;"}</div>'
-            f'<div style="margin-top:4px;font-size:12px;font-weight:bold;color:{"#2ecc71" if is_ready else "#aaa"}">'
+            f'<div style="margin-top:4px;font-size:16px;font-weight:bold;color:{"#2ecc71" if is_ready else "#aaa"}">'
             f"{status}</div></div>"
         )
     return f'<div style="display:flex;gap:10px">{boxes}</div>'
 
 
-def profile_html(name, level, rank, xp, needed, coins, wins, games):
-    """Die Spieler-Karte im Menü."""
-    blocks = 20
-    filled = int(blocks * xp / max(needed, 1))
-    bar = "".join(
-        f'<div style="flex:1;height:10px;background:{"#ffd93b" if i < filled else "#3a3a5a"}"></div>'
-        for i in range(blocks)
-    )
-    return (
-        f'<div style="display:flex;gap:12px;align-items:center;font-family:monospace;border:3px solid #fff;'
-        f'background:rgba(0,0,0,.25);padding:10px">'
-        f'<div style="width:48px;height:60px;flex:none;background:url(&quot;{figure_url(SHIRTS[0])}&quot;) '
-        f'center/contain no-repeat"></div>'
-        f'<div style="flex:1;min-width:0">'
-        f'<div style="font-weight:bold;font-size:16px;overflow:hidden;white-space:nowrap">{escape(name)}</div>'
-        f'<div style="font-size:12px;color:#ffd93b">Level {level} · {escape(rank)}</div>'
-        f'<div style="display:flex;gap:2px;margin:5px 0">{bar}</div>'
-        f'<div style="font-size:11px;opacity:.8">{xp}/{needed} XP · {coins} Münzen · {wins} Siege · {games} Runden</div>'
-        f"</div></div>"
-    )
-
-
-def achievements_html(achievements, unlocked, medal_html):
-    """Alle Erfolge mit Medaille: farbig, wenn freigeschaltet."""
-    rows = "".join(
-        f'<div style="display:flex;gap:10px;align-items:center;margin:6px 0;opacity:{1 if key in unlocked else .55}">'
-        f"{medal_html(title, key in unlocked)}"
-        f'<div style="font-family:monospace"><b>{escape(title)}</b><br>'
-        f'<span style="font-size:12px">{escape(text)}</span></div></div>'
-        for key, title, text in achievements
-    )
-    return f"<div>{rows}</div>"
-
-
 def banner_html(text, color="#ffd93b"):
     """Große Pixel-Meldung, z. B. für Countdown und Sieg."""
     return (
-        f'<div style="text-align:center;font:bold 30px monospace;color:{color};'
+        f'<div style="text-align:center;font-size:34px;font-weight:bold;color:{color};'
         f'text-shadow:3px 3px 0 #000;padding:6px 0">{escape(text)}</div>'
     )
 
 
+# Knöpfe wie in alten Videospielen: eckig, mit Schatten, beim Drücken sinken sie ein
+BUTTONS = """
+  .stApp button, .stApp input { border-radius:0 !important; }
+  .stApp [data-testid^="stBaseButton-primary"], .stApp [data-testid^="stBaseButton-secondary"] {
+    border:3px solid #fff; box-shadow:0 5px 0 #000; text-shadow:2px 2px 0 rgba(0,0,0,.5);
+  }
+  .stApp [data-testid^="stBaseButton-primary"] { background:linear-gradient(#ff5d7a, #d92b52); }
+  .stApp [data-testid^="stBaseButton"]:active:not(:disabled) { transform:translateY(4px); box-shadow:0 1px 0 #000; }
+  header[data-testid="stHeader"] { background:transparent; }
+"""
+
+
 def style_html():
-    """Hintergrundbild und eckiger Pixel-Look, nur für die Lobby."""
-    return f"""<style>
+    """Hintergrund und Rahmen für Menü, Lobby und Ergebnis."""
+    return f"""<style>{BUTTONS}
   .stApp {{ background:url("{paris_url()}") center bottom / cover no-repeat; }}
-  header[data-testid="stHeader"] {{ background:transparent; }}
   .st-key-lobby {{
-    background:rgba(20,24,48,.92); border:4px solid #fff; box-shadow:8px 8px 0 #000; padding:24px;
-    max-width:460px; margin:0 auto; font-family:monospace;
+    background:rgba(18,10,45,.9); border:4px solid #fff; padding:24px; max-width:460px; margin:0 auto;
+    box-shadow:0 0 0 4px #ff3d81, 0 0 0 8px #000, 0 0 34px 10px rgba(255,61,129,.55);
   }}
-  .st-key-lobby button, .st-key-lobby input, .st-key-lobby [data-baseweb] {{ border-radius:0 !important; }}
   @media (max-width: 640px) {{
-    .block-container {{ padding:3rem .6rem 1rem; }}
-    .st-key-lobby {{ padding:14px; box-shadow:4px 4px 0 #000; }}
+    .block-container {{ padding:3rem .9rem 1rem; }}
+    .st-key-lobby {{ padding:14px; }}
   }}
 </style>"""
 
 
-def game_style_html():
-    """Nachthimmel, eckige Knöpfe und eine Tastatur, die aufs Handy passt."""
-    return """<style>
-  .stApp { background:linear-gradient(#0d1030, #1d1440); }
-  header[data-testid="stHeader"] { background:transparent; }
-  .block-container { max-width:520px; padding:3rem .6rem 2rem; }
-  .stApp button, .stApp input { border-radius:0 !important; }
-  .st-key-card { background:rgba(255,255,255,.06); border:3px solid #fff; box-shadow:5px 5px 0 #000; padding:12px; }
-  .st-key-keys div, .st-key-jokers div { min-width:0; }
-  .st-key-jokers button { min-height:44px; padding:0 4px; font-size:13px; }
-  .st-key-keys button { min-width:0; min-height:46px; padding:0; font-weight:bold; touch-action:manipulation; }
+# Jedes Thema hat seine eigene Neon-Farbe
+ACCENTS = {
+    "erde": "#3dd6ff", "weltraum": "#b88cff", "chemie": "#4dff9a", "natur": "#a6ff4d", "kunst": "#ff8ad8",
+    "geschichte": "#ffc94d", "sport": "#ffffff", "technik": "#4dfff0", "koerper": "#ff5d6c",
+    "musik": "#ff5dd0", "film": "#ffe14d", "essen": "#ff9a3d", "tiere": "#7dff7a", "sprache": "#7aa8ff",
+    "mythos": "#ffd27a",
+}
+
+
+def game_style_html(topic):
+    """Der Spiel-Bildschirm. Die Farbe wechselt mit dem Thema der Frage."""
+    accent = ACCENTS[topic]
+    return f"""<style>{BUTTONS}
+  .stApp {{ background:url("{space_url(accent)}") center bottom / cover no-repeat fixed; }}
+  .block-container {{ max-width:520px; padding:3rem .9rem 2rem; }}
+  .st-key-card {{
+    background:rgba(10,6,34,.88); border:3px solid {accent}; padding:12px;
+    box-shadow:0 0 0 3px #000, 0 0 22px 4px {accent}88;
+  }}
+  .st-key-keys div {{ min-width:0; }}
+  .st-key-keys button {{ min-width:0; min-height:46px; padding:0; font-size:24px; touch-action:manipulation; }}
 </style>"""

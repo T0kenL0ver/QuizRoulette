@@ -14,11 +14,6 @@ TABLES = [
     "CREATE TABLE IF NOT EXISTS ready (player_id INTEGER PRIMARY KEY)",
     "CREATE TABLE IF NOT EXISTS starts (code TEXT PRIMARY KEY, start_at REAL)",
     "CREATE TABLE IF NOT EXISTS winners (code TEXT PRIMARY KEY, player_id INTEGER, name TEXT)",
-    "CREATE TABLE IF NOT EXISTS profiles (name TEXT PRIMARY KEY COLLATE NOCASE, xp INTEGER DEFAULT 0,"
-    " coins INTEGER DEFAULT 0, games INTEGER DEFAULT 0, wins INTEGER DEFAULT 0, win_streak INTEGER DEFAULT 0,"
-    " best_combo INTEGER DEFAULT 0, daily_streak INTEGER DEFAULT 0, last_daily TEXT DEFAULT '')",
-    "CREATE TABLE IF NOT EXISTS achievements (name TEXT COLLATE NOCASE, id TEXT, PRIMARY KEY (name, id))",
-    "CREATE TABLE IF NOT EXISTS daily (name TEXT COLLATE NOCASE, day TEXT, score INTEGER, PRIMARY KEY (name, day))",
 ]
 
 # Spalten, die später dazugekommen sind (ältere app.db-Dateien bekommen sie nachträglich)
