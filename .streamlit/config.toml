@@ -1,3 +1,9 @@
-# Dunkles Design für alle, passend zur Lobby
+# Dunkles Pixel-Design für alle
 [theme]
 base = "dark"
+primaryColor = "#e74c3c"
+baseRadius = "none"
+headingFont = "monospace"
+
+[client]
+toolbarMode = "minimal"  # keine Entwickler-Menüs für Mitspieler

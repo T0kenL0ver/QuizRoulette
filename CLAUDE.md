@@ -26,3 +26,8 @@ I am a Python beginner. Please follow these rules in this project.
 - The app is online (Streamlit Community Cloud) and redeploys from the `main` branch on GitHub.
 - After a change: run the tests. Only if they all pass, commit and push to `main`.
 - Never commit secrets or `app.db`.
+
+## Exception: a little JavaScript
+- `src/my_first_app/components.py` contains a little JavaScript. Python can't read
+  key presses in the browser (letters, Enter, space to jump on the podium).
+  Everything else stays Python.

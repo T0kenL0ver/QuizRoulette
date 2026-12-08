@@ -97,25 +97,64 @@ def figure_url(shirt):
     return svg_url(8, 10, parts, fit="xMidYMid meet")
 
 
+SHIRTS = ["#e74c3c", "#3d6db5"]
+
+
 def slots_html(players):
-    """Zwei Plätze. players: [(Name, bereit?, bist du es?), ...]"""
+    """Zwei Plätze. players: [(Name, bereit?, bist du es?, Level), ...]"""
     boxes = ""
-    for number, shirt in enumerate(["#e74c3c", "#3d6db5"]):
+    for number, shirt in enumerate(SHIRTS):
         taken = number < len(players)
-        name, is_ready, is_me = players[number] if taken else ("frei ...", False, False)
+        name, is_ready, is_me, level = players[number] if taken else ("frei ...", False, False, 0)
         status = "BEREIT" if is_ready else "nicht bereit" if taken else "wartet"
         border = "#2ecc71" if is_ready else "#fff"
         figure = figure_url(shirt if taken else "#555")
         boxes += (
             f'<div style="flex:1;min-width:0;text-align:center;padding:8px;font-family:monospace;'
-            f'border:4px {"solid" if taken else "dashed"} {border}">'
+            f'border:4px {"solid" if taken else "dashed"} {border};background:rgba(0,0,0,.2)">'
             f'<div style="font-size:11px;opacity:.7">SPIELER {number + 1}{" (DU)" if is_me else ""}</div>'
             f'<div style="height:60px;margin:6px 0;background:url(&quot;{figure}&quot;) center/contain no-repeat;'
             f'opacity:{1 if taken else 0.35}"></div>'
-            f'<div style="font-weight:bold;overflow:hidden">{escape(name)}</div>'
-            f'<div style="margin-top:4px;font-size:12px;font-weight:bold;color:{"#2ecc71" if is_ready else "#aaa"}">{status}</div></div>'
+            f'<div style="font-weight:bold;overflow:hidden;white-space:nowrap">{escape(name)}</div>'
+            f'<div style="font-size:11px;opacity:.75">{f"Level {level}" if taken else "&nbsp;"}</div>'
+            f'<div style="margin-top:4px;font-size:12px;font-weight:bold;color:{"#2ecc71" if is_ready else "#aaa"}">'
+            f"{status}</div></div>"
         )
     return f'<div style="display:flex;gap:10px">{boxes}</div>'
+
+
+def profile_html(name, level, rank, xp, needed, coins, wins, games):
+    """Die Spieler-Karte im Menü."""
+    blocks = 20
+    filled = int(blocks * xp / max(needed, 1))
+    bar = "".join(
+        f'<div style="flex:1;height:10px;background:{"#ffd93b" if i < filled else "#3a3a5a"}"></div>'
+        for i in range(blocks)
+    )
+    return (
+        f'<div style="display:flex;gap:12px;align-items:center;font-family:monospace;border:3px solid #fff;'
+        f'background:rgba(0,0,0,.25);padding:10px">'
+        f'<div style="width:48px;height:60px;flex:none;background:url(&quot;{figure_url(SHIRTS[0])}&quot;) '
+        f'center/contain no-repeat"></div>'
+        f'<div style="flex:1;min-width:0">'
+        f'<div style="font-weight:bold;font-size:16px;overflow:hidden;white-space:nowrap">{escape(name)}</div>'
+        f'<div style="font-size:12px;color:#ffd93b">Level {level} · {escape(rank)}</div>'
+        f'<div style="display:flex;gap:2px;margin:5px 0">{bar}</div>'
+        f'<div style="font-size:11px;opacity:.8">{xp}/{needed} XP · {coins} Münzen · {wins} Siege · {games} Runden</div>'
+        f"</div></div>"
+    )
+
+
+def achievements_html(achievements, unlocked, medal_html):
+    """Alle Erfolge mit Medaille: farbig, wenn freigeschaltet."""
+    rows = "".join(
+        f'<div style="display:flex;gap:10px;align-items:center;margin:6px 0;opacity:{1 if key in unlocked else .55}">'
+        f"{medal_html(title, key in unlocked)}"
+        f'<div style="font-family:monospace"><b>{escape(title)}</b><br>'
+        f'<span style="font-size:12px">{escape(text)}</span></div></div>'
+        for key, title, text in achievements
+    )
+    return f"<div>{rows}</div>"
 
 
 def banner_html(text, color="#ffd93b"):
@@ -151,6 +190,7 @@ def game_style_html():
   .block-container { max-width:520px; padding:3rem .6rem 2rem; }
   .stApp button, .stApp input { border-radius:0 !important; }
   .st-key-card { background:rgba(255,255,255,.06); border:3px solid #fff; box-shadow:5px 5px 0 #000; padding:12px; }
-  .st-key-keys div { min-width:0; }
+  .st-key-keys div, .st-key-jokers div { min-width:0; }
+  .st-key-jokers button { min-height:44px; padding:0 4px; font-size:13px; }
   .st-key-keys button { min-width:0; min-height:46px; padding:0; font-weight:bold; touch-action:manipulation; }
 </style>"""
