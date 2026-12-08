@@ -21,3 +21,8 @@ I am a Python beginner. Please follow these rules in this project.
 ## Testing
 - Test every change with pytest: `uv run pytest`.
 - Add or update a test when you change behaviour.
+
+## Publishing
+- The app is online (Streamlit Community Cloud) and redeploys from the `main` branch on GitHub.
+- After a change: run the tests. Only if they all pass, commit and push to `main`.
+- Never commit secrets or `app.db`.

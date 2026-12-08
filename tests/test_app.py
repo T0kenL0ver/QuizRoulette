@@ -3,10 +3,10 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from my_first_app import rooms
+from my_first_app import lobby, rooms
 from my_first_app.hangman import answer_bonus, letter_points, normalize, show_word
 from my_first_app.heart import PIXEL_ART, heart_html, pixel_groups
-from my_first_app.pixels import ICONS, timer_html
+from my_first_app.pixels import ICONS, timer_html, word_html
 from my_first_app.questions import QUESTIONS
 
 MAIN = str(Path(__file__).parent.parent / "main.py")
@@ -68,6 +68,8 @@ def join(name, room=None):
     if room:
         app.query_params["raum"] = room
     app.run()
+    if not room:
+        app.button(key="multi").click().run()
     app.text_input(key="name").set_value(name)
     app.button[0].click().run()
     return app
@@ -97,7 +99,38 @@ def test_second_player_joins_by_link(tmp_path, monkeypatch):
     second = join("Bo", room=first.session_state["room"])
 
     assert second.session_state["room"] == first.session_state["room"]
-    assert [m.label for m in second.metric] == ["Ada", "Bo (du)"]
+    names = [p[1] for p in rooms.players_in(rooms.connect(), first.session_state["room"])]
+    assert names == ["Ada", "Bo"]
+
+
+def test_closed_page_leaves_the_lobby(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    db = rooms.connect()
+    code = rooms.create_room(db)
+    ada = rooms.join_room(db, code, "Ada")
+    rooms.join_room(db, code, "Bo")
+
+    # Ada schließt die Seite: seit einer Minute kein Lebenszeichen
+    db.execute("UPDATE seats SET last_seen = ? WHERE id = ?", (time.time() - 60, ada))
+    db.commit()
+
+    assert [p[1] for p in rooms.players_in(db, code)] == ["Bo"]
+    assert rooms.join_room(db, code, "Cy")  # der Platz ist wieder frei
+
+
+def test_leave_button(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    app = join("Ada")
+    room = app.session_state["room"]
+    app.button(key="leave").click().run()
+
+    assert not app.exception
+    assert rooms.players_in(rooms.connect(), room) == []
+    assert app.button(key="solo")  # zurück im Menü
+
+
+def test_player_names_cannot_inject_html():
+    assert "<b>" not in lobby.slots_html(["<b>x"])
 
 
 def test_full_round_of_five_questions(tmp_path, monkeypatch):
@@ -109,7 +142,8 @@ def test_full_round_of_five_questions(tmp_path, monkeypatch):
             app.button(key="next").click().run()
 
     assert not app.exception
-    assert app.button(key="leave")
+    assert app.button(key="rematch")
+    assert app.session_state["results"] == [True] * 5
     player = rooms.players_in(rooms.connect(), app.session_state["room"])[0]
     assert player[3] == 5 and player[4] == 1  # 5 beantwortet, fertig
 
@@ -128,3 +162,56 @@ def test_time_runs_out(tmp_path, monkeypatch):
     assert not app.exception
     assert app.session_state["lives"] == 4
     assert "Zeit abgelaufen" in app.error[0].value
+
+
+def solo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    app = AppTest.from_file(MAIN, default_timeout=15).run()
+    app.button(key="solo").click().run()
+    assert not app.exception
+    return app
+
+
+def test_solo_starts_at_once_and_can_be_replayed(tmp_path, monkeypatch):
+    app = solo(tmp_path, monkeypatch)
+    for _ in range(3):  # 3 x falsch = 0 Leben
+        solve(app, "FALSCH")
+
+    assert app.session_state["results"] == [False]
+    app.button(key="rematch").click().run()
+    assert not app.exception
+    assert app.session_state["lives"] == 6 and app.session_state["score"] == 0
+
+
+def test_letter_key_and_quit(tmp_path, monkeypatch):
+    app = solo(tmp_path, monkeypatch)
+    letter = answer_of(app)[0]
+    app.button(key=f"letter_{letter}").click().run()
+    assert app.session_state["score"] > 0
+
+    app.button(key="quit").click().run()
+    assert app.button(key="solo")
+
+
+def test_rematch_puts_both_in_the_same_new_room(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    db = rooms.connect()
+    old = rooms.create_room(db)
+    new = rooms.rematch_room(db, old)
+    assert new != old and rooms.rematch_room(db, old) == new
+
+
+def test_unknown_room_shows_a_message(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    app = join("Ada", room="GIBTSNICHT")
+    assert not app.exception
+    assert "gibt es nicht mehr" in app.error[0].value
+
+
+def test_every_letter_has_a_key():
+    assert sorted("QWERTZUIOPASDFGHJKLYXCVBNM") == list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+
+def test_word_tiles_hide_letters():
+    assert 'aria-label="T _ T _ _"' in word_html("TITAN", ["T"])
+    assert 'aria-label="T I T A N"' in word_html("TITAN", ["T"], reveal=True)

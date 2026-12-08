@@ -63,7 +63,7 @@ def pixel_groups(max_lives):
     return [pixels[i::max_lives] for i in range(max_lives)]
 
 
-def heart_html(lives, prev_lives, max_lives):
+def heart_html(lives, prev_lives, max_lives, size=PIXEL_SIZE):
     """Baut das Herz als HTML.
 
     lives: Leben jetzt. prev_lives: Leben vor dem letzten Zug.
@@ -124,11 +124,11 @@ def heart_html(lives, prev_lives, max_lives):
 <style>
   .heart-box {{ display:flex; flex-direction:column; align-items:center; gap:10px; padding:10px 0; }}
   .heart {{
-    display:grid; grid-template-columns:repeat(20, {PIXEL_SIZE}px); grid-auto-rows:{PIXEL_SIZE}px;
+    display:grid; grid-template-columns:repeat(20, {size}px); grid-auto-rows:{size}px;
     animation: beat {beat:.2f}s ease-in-out infinite;
     filter: saturate({saturation:.2f}) drop-shadow(0 0 10px rgba(231,76,60,{saturation * 0.6:.2f}));
   }}
-  .heart .px {{ width:{PIXEL_SIZE}px; height:{PIXEL_SIZE}px; }}
+  .heart .px {{ width:{size}px; height:{size}px; }}
   .heart .gone {{ visibility:hidden; }}
   .heart .fall {{ animation: fall 1.4s var(--delay) cubic-bezier(.3,.6,.6,1) forwards; }}
   .heart .heal {{ animation: heal 0.9s var(--delay) ease-out both; }}
