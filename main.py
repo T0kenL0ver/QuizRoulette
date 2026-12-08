@@ -251,7 +251,7 @@ def invite_link():
         st.warning("Du spielst gerade auf deinem Computer. Für Freunde nimm die Online-Version.")
         st.link_button("Online spielen", PUBLIC_URL, width="stretch")
         return
-    st.write("Schick diesen Link (zum Kopieren antippen):")
+    st.write("Schick diesen Link (Kasten antippen, dann aufs Kopieren-Symbol):")
     st.code(f"{base}/?raum={s.room}", language=None, wrap_lines=True)
 
 
