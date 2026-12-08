@@ -1,0 +1,23 @@
+# CLAUDE.md
+
+I am a Python beginner. Please follow these rules in this project.
+
+## Tools
+- Python only.
+- Use uv for packages (`uv add`, `uv run`). Do not use pip.
+- Use Streamlit for the interface. Run the app with `uv run streamlit run main.py`.
+- Use SQLite for data (the file `app.db`).
+
+## How to work with me
+- Keep code simple. Prefer a few clear lines over clever ones.
+- Explain what you changed and why, in plain words.
+- Ask me before adding any package, or anything that costs money.
+
+## Safety
+- Never put passwords, API keys or other secrets in code. Keep them in `.env` or
+  `.streamlit/secrets.toml` (both are ignored by Git).
+- No real patient data, ever. Use made-up example data only.
+
+## Testing
+- Test every change with pytest: `uv run pytest`.
+- Add or update a test when you change behaviour.
