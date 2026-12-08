@@ -1,6 +1,6 @@
-"""Herzschlag-Quiz: das Hauptprogramm. Starten mit: uv run streamlit run main.py
+"""Pippop: das Hauptprogramm. Starten mit: uv run streamlit run main.py
 
-Ablauf: Spitzname → Menü → (Lobby) → Spiel → Ergebnis mit Siegerpodest.
+Ablauf: Spitzname → Figur → begehbare Welt → Gebäude (z. B. Quiznight) → zurück in die Welt.
 """
 
 import functools
@@ -10,7 +10,7 @@ from html import escape
 
 import streamlit as st
 
-from my_first_app import avatar, components, database, lobby, rooms
+from my_first_app import avatar, components, database, lobby, records, rooms, world
 from my_first_app.hangman import (
     GOAL,
     MAX_LIVES,
@@ -35,7 +35,7 @@ KEY_ROWS = ["QWERTZUIOP", "ASDFGHJKL", "YXCVBNM"]  # deutsche Tastatur
 SHARED = ["number", "guessed", "lives", "prev_lives", "pot", "score", "results", "streak", "best_streak",
           "deadline", "question_started", "failed", "timed_out", "message", "fastest"]
 
-st.set_page_config(page_title="Herzschlag-Quiz", layout="centered")
+st.set_page_config(page_title="Pippop", layout="centered")
 db = database.connect()
 s = st.session_state
 
@@ -98,6 +98,22 @@ def open_designer():
     s.designed = False
 
 
+def go(place):
+    """In ein Gebäude gehen. None = zurück in die Welt."""
+    s.place = place
+    s.pop("error", None)
+
+
+def world_entered():
+    target = world.entered()
+    if target == "boutique":
+        open_designer()
+    elif target == "rename":
+        change_nick()
+    elif target:
+        go(target)
+
+
 def set_nick():
     name = s.nick_input.strip()
     if not name:
@@ -122,7 +138,7 @@ def enter_room(code, mode):
     s.update(
         player_id=player_id, room=code, mode=mode, number=0, score=0, streak=0, best_streak=0,
         lives=MAX_LIVES, prev_lives=MAX_LIVES, results=[], fastest=None, started=False,
-        toasts=[], message="",
+        toasts=[], message="", recorded=False, place="quiz",
     )
     return True
 
@@ -140,6 +156,7 @@ def create_duel(mode="multi"):
 
 def join_duel():
     code = st.query_params.get("raum", "")
+    s.place = "quiz"  # wer eingeladen ist, steht danach bei Quiznight
     if not rooms.room_exists(db, code):
         st.query_params.clear()
         s.error = "Diesen Raum gibt es nicht mehr. Erstelle einfach ein neues Duell."
@@ -167,7 +184,7 @@ def leave():
     """Raum verlassen und zurück ins Menü. Der Spitzname bleibt."""
     if "player_id" in s:
         rooms.leave_room(db, s.player_id)
-    keep = {key: s[key] for key in ("nick", "look", "designed") if key in s}
+    keep = {key: s[key] for key in ("nick", "look", "designed", "place") if key in s}
     s.clear()
     s.update(keep)
     st.query_params.clear()
@@ -405,7 +422,7 @@ def show_toasts():
 # =============================================================================
 
 def name_screen():
-    st.write(f"Das Pixel-Quiz-Duell: Wer zuerst {GOAL} Begriffe errät, gewinnt.")
+    st.write("Willkommen! Erstelle deine Figur und entdecke die Welt von Pippop.")
     with st.form("nick_form", border=False):
         st.text_input("Dein Spitzname", key="nick_input", max_chars=15)
         st.form_submit_button("Weiter", type="primary", on_click=set_nick, width="stretch")
@@ -423,7 +440,34 @@ def design_screen():
     st.button("Fertig", key="done", on_click=finish_design, type="primary", width="stretch")
 
 
+def world_screen():
+    st.html(lobby.world_style_html())
+    world.world(s.nick, s.look, world_entered)
+    with st.expander("Schnellreise"):
+        st.button("Quiznight", key="go_quiz", on_click=go, args=("quiz",), width="stretch")
+        st.button("Boutique", key="go_boutique", on_click=open_designer, width="stretch")
+        st.button("Rekorde", key="go_records", on_click=go, args=("records",), width="stretch")
+
+
+def records_screen():
+    st.html(lobby.banner_html("REKORDE"))
+    for mode, title in records.MODES.items():
+        st.html(lobby.table_html(title, records.best(db, mode)))
+
+
+def building_screen():
+    """Gebäude, die erst in den nächsten Ausbaustufen öffnen."""
+    title, text = {
+        "jump": ("JUMP WORLD", "Hier entsteht ein Jump-and-Run mit Leveln, Hindernissen und Geheimnissen."),
+        "prison": ("PRISON BREAK", "Hier entsteht eine Ausbruchs-Geschichte mit Rätseln und Entscheidungen."),
+    }[s.place]
+    st.html(lobby.banner_html(title, "#fff"))
+    st.html(lobby.banner_html("BAUSTELLE"))
+    st.write(text)
+
+
 def menu_screen():
+    st.html(lobby.banner_html("QUIZNIGHT", "#fff"))
     st.html(lobby.hello_html(s.nick, s.look))
     invite = st.query_params.get("raum")
     if invite:
@@ -434,8 +478,7 @@ def menu_screen():
     st.button("Einzelspieler", key="solo", on_click=play_solo, type="primary", width="stretch")
     st.button("Mehrspieler: Duell", key="multi", on_click=create_duel, type="primary", width="stretch")
     st.button("Mehrspieler: Koop", key="coop", on_click=create_duel, args=("coop",), type="primary", width="stretch")
-    st.button("Figur ändern", key="design", on_click=open_designer, width="stretch")
-    st.button("Namen ändern", key="rename", on_click=change_nick, type="tertiary")
+    st.button("Zurück in die Welt", key="back", on_click=go, args=(None,), width="stretch")
 
 
 def lobby_screen():
@@ -537,6 +580,9 @@ def team_podium():
 
 def result_screen():
     show_toasts()
+    if not s.get("recorded"):
+        records.add(db, s.nick, s.mode, s.score)
+        s.recorded = True
     if s.mode == "multi":
         won_by = rooms.winner(db, s.room)
         i_won = bool(won_by) and won_by[0] == s.player_id
@@ -558,7 +604,7 @@ def result_screen():
     st.html(stats_html([("Beste Combo", s.best_streak), ("Schnellste", fastest)]))
     st.button("Revanche" if s.mode == "multi" else "Nochmal spielen", key="rematch",
               on_click=rematch, type="primary", width="stretch")
-    st.button("Hauptmenü", key="leave", on_click=leave, width="stretch")
+    st.button("Zum Quiz-Menü", key="leave", on_click=leave, width="stretch")
 
 
 # =============================================================================
@@ -575,8 +621,13 @@ if in_game and s.mode == "coop":
     pull_team()
 playing = in_game and not round_over()
 components.musik("spiel" if playing else "sieg" if in_game else "menu")
+s.setdefault("place", None)
+invited = "raum" in st.query_params
+in_world = "nick" in s and s.get("designed") and "player_id" not in s and not s.place and not invited
 if playing:
     game_screen()
+elif in_world:
+    world_screen()
 else:
     st.html(lobby.style_html())
     with st.container(key="lobby"):
@@ -586,6 +637,12 @@ else:
             name_screen()
         elif not s.get("designed"):
             design_screen()
+        elif "player_id" not in s and s.place == "records" and not invited:
+            records_screen()
+            st.button("Zurück in die Welt", key="back", on_click=go, args=(None,), width="stretch")
+        elif "player_id" not in s and s.place in ("jump", "prison") and not invited:
+            building_screen()
+            st.button("Zurück in die Welt", key="back", on_click=go, args=(None,), width="stretch")
         elif "player_id" not in s:
             menu_screen()
         elif not s.started:

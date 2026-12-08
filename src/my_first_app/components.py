@@ -50,7 +50,7 @@ PODIUM_CSS = """
         white-space:nowrap; text-shadow:2px 2px 0 #000; }
 .block { width:96px; display:flex; justify-content:center; padding-top:6px; font-size:30px;
          font-weight:bold; color:#000; box-shadow:inset -6px -6px 0 rgba(0,0,0,.25); }
-.fig { display:grid; grid-template-columns:repeat(8, 7px); grid-auto-rows:7px; }
+.fig { display:grid; grid-template-columns:repeat(12, 5px); grid-auto-rows:5px; }
 .fig.idle { animation: bob 1.2s steps(2) infinite; }
 .fig.jump { animation: jump .55s cubic-bezier(.3,.7,.4,1); }
 .fig.hop { animation: hop .45s ease-out; }
@@ -72,12 +72,12 @@ PODIUM_CSS = """
 """
 
 PODIUM_JS = """
-const CROWN = ["y..yy..y", "yyyyyyyy"]
+const CROWN = ["..y..yy..y..", "..yyyyyyyy.."]
 const PLACES = { 1: ["#f1c40f", 120], 2: ["#bdc3c7", 80], 3: ["#cd7f32", 50] }
 const state = new WeakMap()
 
 function figure(player, crown) {
-  const rows = (crown ? CROWN : ["........", "........"]).concat(player.rows)
+  const rows = (crown ? CROWN : ["............", "............"]).concat(player.rows)
   const el = document.createElement("div")
   el.className = "fig idle"
   for (const row of rows) for (const ch of row) {

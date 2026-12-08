@@ -122,6 +122,7 @@ def space_url(accent):
 
 # Pixel-Schrift: 3 breit, 5 hoch
 LETTERS = {
+    "P": "111101111100100", "O": "111101101101111",
     "H": "101101111101101", "E": "111100110100111", "R": "110101110101101", "Z": "111001010100111",
     "S": "111100111001111", "C": "111100100100111", "L": "100100100100111", "A": "010101111101101",
     "G": "111100101101111", "Q": "111101101111001", "U": "101101101101111", "I": "111010010010111",
@@ -142,16 +143,16 @@ def word_url(word):
 def title_html():
     lines = "".join(
         f'<div style="height:{height}px;background:url(&quot;{word_url(word)}&quot;) center/contain no-repeat"></div>'
-        for word, height in [("HERZSCHLAG", 48), ("QUIZ", 62)]
+        for word, height in [("PIPPOP", 70)]
     )
-    return f'<div role="img" aria-label="Herzschlag-Quiz">{lines}</div>'
+    return f'<div role="img" aria-label="Pippop">{lines}</div>'
 
 
 def figure_url(look):
     """Die Spielfigur als Bild."""
     rows, colors = avatar.pixels(look)
     parts = [rect(x, y, 1, 1, colors[char]) for y, row in enumerate(rows) for x, char in enumerate(row) if char != "."]
-    return svg_url(8, len(rows), parts, fit="xMidYMid meet")
+    return svg_url(avatar.WIDTH, avatar.HEIGHT, parts, fit="xMidYMid meet")
 
 
 def figure_html(look, height=130):
@@ -226,6 +227,24 @@ def style_html():
     .st-key-lobby {{ padding:14px; }}
   }}
 </style>"""
+
+
+def world_style_html():
+    """Breiter Bildschirm für die begehbare Welt."""
+    return f"""<style>{BUTTONS}
+  .stApp {{ background:#120a2d; }}
+  .block-container {{ max-width:1000px; padding:3rem .7rem 1rem; }}
+</style>"""
+
+
+def table_html(title, rows):
+    """Eine kleine Bestenliste: [(Name, Punkte), ...]."""
+    lines = "".join(
+        f'<div style="display:flex;justify-content:space-between"><span>{place}. {escape(name)}</span>'
+        f"<span>{score} P</span></div>"
+        for place, (name, score) in enumerate(rows, 1)
+    ) or '<div style="opacity:.6">Noch keine Einträge.</div>'
+    return f'<div style="border:3px solid #fff;padding:8px"><div style="color:#ffd93b">{escape(title)}</div>{lines}</div>'
 
 
 # Jedes Thema hat seine eigene Neon-Farbe

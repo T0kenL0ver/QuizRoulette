@@ -27,7 +27,9 @@ I am a Python beginner. Please follow these rules in this project.
 - After a change: run the tests. Only if they all pass, commit and push to `main`.
 - Never commit secrets or `app.db`.
 
-## Exception: a little JavaScript
+## Exception: JavaScript
 - `src/my_first_app/components.py` contains a little JavaScript. Python can't read
   key presses in the browser (letters, Enter, space to jump) or make live music.
   Everything else stays Python.
+- `src/my_first_app/world.py` is the walkable Pippop world (canvas), also JavaScript.
+- The game is called Pippop. Plan and architecture: see `PLAN.md`.

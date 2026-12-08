@@ -4,7 +4,7 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from my_first_app import avatar, database, lobby, rooms
+from my_first_app import avatar, database, lobby, records, rooms
 from my_first_app.hangman import (
     GOAL, MAX_LIVES, answer_bonus, combo_multiplier, letter_points, normalize, show_word, speed_bonus,
 )
@@ -71,6 +71,7 @@ def test_word_tiles_hide_letters():
 
 def test_player_names_cannot_inject_html():
     assert "<b>" not in lobby.slots_html([("<b>x", True, False, "0,0,0,0")])
+    assert "<b>" not in lobby.table_html("Duell", [("<b>x", 5)])
     assert "<b>" not in race_html([("<b>x", 1, 3, "<b>", True)], GOAL, MAX_LIVES)
     assert "<b>" not in lobby.hello_html("<b>x", "0,0,0,0")
 
@@ -150,6 +151,8 @@ def open_app(name, room=None):
     app.text_input(key="nick_input").set_value(name)
     app.button[0].click().run()  # "Weiter"
     app.button(key="done").click().run()  # Figur ist fertig
+    if not room:
+        app.button(key="go_quiz").click().run()  # in der Welt: Quiznight betreten
     assert not app.exception
     return app
 
@@ -188,6 +191,7 @@ def test_name_is_needed_first(tmp_path, monkeypatch):
     app.text_input(key="nick_input").set_value("Ada")
     app.button[0].click().run()
     app.button(key="done").click().run()
+    app.button(key="go_quiz").click().run()
     assert app.button(key="solo") and app.button(key="multi")
     assert not app.expander  # keine Erfolge, keine Anleitung mehr
 
@@ -315,21 +319,26 @@ def test_every_look_is_drawable():
         look = avatar.DEFAULT
         for _ in options:
             rows, colors = avatar.pixels(look)
-            assert all(len(row) == 8 and all(c == "." or c in colors for c in row) for row in rows)
+            assert len(rows) == avatar.HEIGHT
+            assert all(len(row) == avatar.WIDTH and all(c == "." or c in colors for c in row) for row in rows)
+            assert len(avatar.frames(look)[0]) == 3
             look = avatar.change(look, part, 1)
         assert look == avatar.DEFAULT  # einmal rundherum
     assert avatar.option_name(avatar.change(avatar.DEFAULT, "hose", -1), "hose") == "Grau"
+    assert avatar.indexes("1,0,2,3") == [1, 0, 2, 3, 0, 0, 0]  # alte Figuren gehen weiter
 
 
 def test_designed_figure_is_saved_for_the_other_player(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     app = open_app("Ada")
-    app.button(key="design").click().run()
+    app.button(key="back").click().run()
+    app.button(key="go_boutique").click().run()
     app.button(key="next_frisur").click().run()
     app.button(key="prev_shirt").click().run()
     app.button(key="done").click().run()
+    app.button(key="go_quiz").click().run()
     app.button(key="multi").click().run()
-    assert rooms.looks(database.connect(), app.session_state["room"])[app.session_state["player_id"]] == "1,0,7,0"
+    assert rooms.looks(database.connect(), app.session_state["room"])[app.session_state["player_id"]] == "1,0,7,0,0,0,0"
 
 
 # --- Koop ---
@@ -384,3 +393,34 @@ def test_coop_ends_when_partner_leaves(tmp_path, monkeypatch):
     first.run()
     assert not first.exception
     assert first.button(key="rematch")
+
+
+# --- Welt und Rekorde ---
+
+def test_world_comes_after_the_figure(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    app = AppTest.from_file(MAIN, default_timeout=20).run()
+    app.text_input(key="nick_input").set_value("Ada")
+    app.button[0].click().run()
+    app.button(key="done").click().run()
+    assert not app.exception
+    assert app.button(key="go_quiz") and app.button(key="go_records")
+    app.button(key="go_records").click().run()
+    app.button(key="back").click().run()
+    assert app.button(key="go_quiz")
+
+
+def test_records_keep_the_best_score_per_name(tmp_path):
+    db = database.connect(str(tmp_path / "app.db"))
+    for name, score in [("Ada", 100), ("Ada", 300), ("Bo", 200), ("Cy", 0)]:
+        records.add(db, name, "solo", score)
+    assert records.best(db, "solo") == [("Ada", 300), ("Bo", 200)]
+
+
+def test_finished_quiz_is_recorded_once(tmp_path, monkeypatch):
+    app = solo(tmp_path, monkeypatch)
+    for number in range(GOAL):
+        win_question(app, last=number == GOAL - 1)
+    app.run()
+    db = database.connect()
+    assert db.execute("SELECT count(*) FROM highscores").fetchone()[0] == 1

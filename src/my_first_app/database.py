@@ -13,6 +13,7 @@ TABLES = [
     "CREATE TABLE IF NOT EXISTS rematches (code TEXT PRIMARY KEY, next_code TEXT)",
     "CREATE TABLE IF NOT EXISTS ready (player_id INTEGER PRIMARY KEY)",
     "CREATE TABLE IF NOT EXISTS coop (code TEXT PRIMARY KEY, state TEXT)",
+    "CREATE TABLE IF NOT EXISTS highscores (name TEXT, mode TEXT, score INTEGER, day TEXT)",
     "CREATE TABLE IF NOT EXISTS starts (code TEXT PRIMARY KEY, start_at REAL)",
     "CREATE TABLE IF NOT EXISTS winners (code TEXT PRIMARY KEY, player_id INTEGER, name TEXT)",
 ]
