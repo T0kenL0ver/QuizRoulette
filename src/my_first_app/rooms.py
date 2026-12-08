@@ -6,8 +6,10 @@ Ein Duell endet, sobald
 - der Gegner die Seite verlassen hat ("weg").
 """
 
+import json
 import random
 import secrets
+import threading
 import time
 
 MAX_PLAYERS = 2
@@ -32,17 +34,44 @@ def question_order(db, rng):
     return [answer for answer, *_ in first + rows]
 
 
-def create_room(db, seed=None):
+def create_room(db, seed=None, mode="multi"):
     """Neuer Raum. Mit seed (z. B. dem Datum) kommen immer dieselben Fragen."""
     rng = random.Random(seed) if seed else random.Random()
     code = secrets.token_hex(3).upper()
-    db.execute("INSERT INTO rooms VALUES (?, ?)", (code, ",".join(question_order(db, rng))))
+    db.execute("INSERT INTO rooms (code, answers, mode) VALUES (?, ?, ?)",
+               (code, ",".join(question_order(db, rng)), mode))
     db.commit()
     return code
 
 
 def room_exists(db, code):
     return db.execute("SELECT 1 FROM rooms WHERE code = ?", (code,)).fetchone() is not None
+
+
+def room_mode(db, code):
+    """"solo", "multi" (gegeneinander) oder "coop" (zusammen)."""
+    row = db.execute("SELECT mode FROM rooms WHERE code = ?", (code,)).fetchone()
+    return row[0] if row else "multi"
+
+
+def looks(db, code):
+    """{Spieler-Nummer: Figur} aller Spieler eines Raums."""
+    return dict(db.execute("SELECT id, look FROM seats WHERE room = ?", (code,)))
+
+
+# --- Koop: ein gemeinsamer Spielstand für beide ---
+
+LOCK = threading.RLock()  # damit zwei gleichzeitige Klicks sich nicht überschreiben
+
+
+def load_team(db, code):
+    row = db.execute("SELECT state FROM coop WHERE code = ?", (code,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def save_team(db, code, state):
+    db.execute("INSERT OR REPLACE INTO coop VALUES (?, ?)", (code, json.dumps(state)))
+    db.commit()
 
 
 def question_at(db, code, number):
@@ -56,16 +85,17 @@ def rematch_room(db, code):
     """Der Raum für die Revanche. Beide Spieler bekommen denselben neuen Raum."""
     query = "SELECT next_code FROM rematches WHERE code = ?"
     if db.execute(query, (code,)).fetchone() is None:
-        db.execute("INSERT OR IGNORE INTO rematches VALUES (?, ?)", (code, create_room(db)))
+        db.execute("INSERT OR IGNORE INTO rematches VALUES (?, ?)", (code, create_room(db, mode=room_mode(db, code))))
         db.commit()
     return db.execute(query, (code,)).fetchone()[0]
 
 
-def join_room(db, code, name):
+def join_room(db, code, name, look="0,0,0,0"):
     """Spieler eintragen. Gibt die Spieler-Nummer zurück, oder None wenn kein Platz ist."""
     if len(players_in(db, code)) >= MAX_PLAYERS or start_time(db, code):
         return None
-    cursor = db.execute("INSERT INTO seats (room, name, last_seen) VALUES (?, ?, ?)", (code, name, time.time()))
+    cursor = db.execute("INSERT INTO seats (room, name, look, last_seen) VALUES (?, ?, ?, ?)",
+                        (code, name, look, time.time()))
     db.commit()
     return cursor.lastrowid
 

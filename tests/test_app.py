@@ -4,7 +4,7 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from my_first_app import database, lobby, rooms
+from my_first_app import avatar, database, lobby, rooms
 from my_first_app.hangman import (
     GOAL, MAX_LIVES, answer_bonus, combo_multiplier, letter_points, normalize, show_word, speed_bonus,
 )
@@ -70,9 +70,9 @@ def test_word_tiles_hide_letters():
 
 
 def test_player_names_cannot_inject_html():
-    assert "<b>" not in lobby.slots_html([("<b>x", True, False)])
+    assert "<b>" not in lobby.slots_html([("<b>x", True, False, "0,0,0,0")])
     assert "<b>" not in race_html([("<b>x", 1, 3, "<b>", True)], GOAL, MAX_LIVES)
-    assert "<b>" not in lobby.hello_html("<b>x")
+    assert "<b>" not in lobby.hello_html("<b>x", "0,0,0,0")
 
 
 def test_every_topic_has_icon_name_and_colour():
@@ -149,6 +149,7 @@ def open_app(name, room=None):
     app.run()
     app.text_input(key="nick_input").set_value(name)
     app.button[0].click().run()  # "Weiter"
+    app.button(key="done").click().run()  # Figur ist fertig
     assert not app.exception
     return app
 
@@ -186,6 +187,7 @@ def test_name_is_needed_first(tmp_path, monkeypatch):
     assert "Spitznamen" in app.error[0].value
     app.text_input(key="nick_input").set_value("Ada")
     app.button[0].click().run()
+    app.button(key="done").click().run()
     assert app.button(key="solo") and app.button(key="multi")
     assert not app.expander  # keine Erfolge, keine Anleitung mehr
 
@@ -304,3 +306,81 @@ def test_unknown_room_shows_a_message(tmp_path, monkeypatch):
     app.button(key="join").click().run()
     assert not app.exception
     assert "gibt es nicht mehr" in app.error[0].value
+
+
+# --- Figur ---
+
+def test_every_look_is_drawable():
+    for part, (_, options) in avatar.PARTS.items():
+        look = avatar.DEFAULT
+        for _ in options:
+            rows, colors = avatar.pixels(look)
+            assert all(len(row) == 8 and all(c == "." or c in colors for c in row) for row in rows)
+            look = avatar.change(look, part, 1)
+        assert look == avatar.DEFAULT  # einmal rundherum
+    assert avatar.option_name(avatar.change(avatar.DEFAULT, "hose", -1), "hose") == "Grau"
+
+
+def test_designed_figure_is_saved_for_the_other_player(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    app = open_app("Ada")
+    app.button(key="design").click().run()
+    app.button(key="next_frisur").click().run()
+    app.button(key="prev_shirt").click().run()
+    app.button(key="done").click().run()
+    app.button(key="multi").click().run()
+    assert rooms.looks(database.connect(), app.session_state["room"])[app.session_state["player_id"]] == "1,0,7,0"
+
+
+# --- Koop ---
+
+def coop(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    first = open_app("Ada")
+    first.button(key="coop").click().run()
+    second = open_app("Bo", room=first.session_state["room"])
+    second.button(key="join").click().run()
+    assert second.session_state["mode"] == "coop"
+    begin_race(first, second)
+    return first, second
+
+
+def test_coop_shares_letters_and_points(tmp_path, monkeypatch):
+    first, second = coop(tmp_path, monkeypatch)
+    assert answer_of(first) == answer_of(second)
+    letter = answer_of(first)[0]
+    first.button(key=f"letter_{letter}").click().run()
+    second.run()
+    assert letter in second.session_state["guessed"]
+    assert second.session_state["pot"] == first.session_state["pot"]
+
+
+def test_coop_team_wins_together(tmp_path, monkeypatch):
+    first, second = coop(tmp_path, monkeypatch)
+    for number in range(GOAL):
+        player, partner = (first, second) if number % 2 == 0 else (second, first)
+        player.run()
+        win_question(player, last=number == GOAL - 1)
+        partner.run()
+    first.run()
+    second.run()
+    assert not first.exception and not second.exception
+    assert first.session_state["score"] == second.session_state["score"] > 0
+    assert first.button(key="rematch") and second.button(key="rematch")
+
+
+def test_coop_old_click_does_not_hit_the_next_question(tmp_path, monkeypatch):
+    first, second = coop(tmp_path, monkeypatch)
+    solve(first, answer_of(first))
+    second.run()
+    first.button(key="next").click().run()
+    second.button(key="next").click().run()  # Bo sieht noch die alte Seite
+    assert second.session_state["number"] == 1
+
+
+def test_coop_ends_when_partner_leaves(tmp_path, monkeypatch):
+    first, second = coop(tmp_path, monkeypatch)
+    second.button(key="quit").click().run()
+    first.run()
+    assert not first.exception
+    assert first.button(key="rematch")

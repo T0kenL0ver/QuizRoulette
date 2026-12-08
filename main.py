@@ -3,12 +3,14 @@
 Ablauf: Spitzname → Menü → (Lobby) → Spiel → Ergebnis mit Siegerpodest.
 """
 
+import functools
 import math
 import time
+from html import escape
 
 import streamlit as st
 
-from my_first_app import components, database, lobby, rooms
+from my_first_app import avatar, components, database, lobby, rooms
 from my_first_app.hangman import (
     GOAL,
     MAX_LIVES,
@@ -29,6 +31,9 @@ from my_first_app.pixels import TOPIC_NAMES, icon_html, race_html, stats_html, t
 # Hier läuft das Spiel im Internet (wichtig für den Einladungs-Link)
 PUBLIC_URL = "https://quizroulette-2nasv6q8yh5tubqrvfevu6.streamlit.app"
 KEY_ROWS = ["QWERTZUIOP", "ASDFGHJKL", "YXCVBNM"]  # deutsche Tastatur
+# Diese Werte teilen sich im Koop beide Spieler
+SHARED = ["number", "guessed", "lives", "prev_lives", "pot", "score", "results", "streak", "best_streak",
+          "deadline", "question_started", "failed", "timed_out", "message", "fastest"]
 
 st.set_page_config(page_title="Herzschlag-Quiz", layout="centered")
 db = database.connect()
@@ -39,6 +44,59 @@ s = st.session_state
 # Was bei einem Klick passiert (Callbacks). Sie laufen, BEVOR die Seite neu
 # gezeichnet wird.
 # =============================================================================
+
+def pull_team():
+    """Koop: den gemeinsamen Spielstand holen. False, wenn es noch keinen gibt."""
+    state = rooms.load_team(db, s.room)
+    if state:
+        s.update(state)
+    return bool(state)
+
+
+def shared(action):
+    """Im Koop: Stand holen, Zug ausführen, Stand speichern. Sonst nur der Zug."""
+    @functools.wraps(action)
+    def wrapper(*args):
+        if s.get("mode") != "coop":
+            return action(*args)
+        with rooms.LOCK:
+            pull_team()
+            result = action(*args)
+            rooms.save_team(db, s.room, {key: s[key] for key in SHARED})
+        return result
+    return wrapper
+
+
+def begin_team():
+    """Koop-Start: wer zuerst da ist, legt die erste Frage an."""
+    with rooms.LOCK:
+        if pull_team():
+            s.started = True
+        else:
+            start_question()
+            rooms.save_team(db, s.room, {key: s[key] for key in SHARED})
+
+
+def stale():
+    """Koop: Hat der Teampartner inzwischen schon zur nächsten Frage geschaltet?"""
+    return s.mode == "coop" and s.number != s.get("shown")
+
+
+def snapshot():
+    return [s.number, s.guessed, s.lives, s.failed, s.message]
+
+
+def change_look(part, step):
+    s.look = avatar.change(s.look, part, step)
+
+
+def finish_design():
+    s.designed = True
+
+
+def open_designer():
+    s.designed = False
+
 
 def set_nick():
     name = s.nick_input.strip()
@@ -56,7 +114,7 @@ def change_nick():
 
 def enter_room(code, mode):
     """In einen Raum setzen und alles für eine neue Runde zurücksetzen."""
-    player_id = rooms.join_room(db, code, s.nick)
+    player_id = rooms.join_room(db, code, s.nick, s.look)
     if player_id is None:
         s.error = "Dieser Raum ist voll oder das Spiel läuft schon."
         return False
@@ -70,13 +128,13 @@ def enter_room(code, mode):
 
 
 def play_solo():
-    if enter_room(rooms.create_room(db), "solo"):
+    if enter_room(rooms.create_room(db, mode="solo"), "solo"):
         start_question()
 
 
-def create_duel():
-    code = rooms.create_room(db)
-    if enter_room(code, "multi"):
+def create_duel(mode="multi"):
+    code = rooms.create_room(db, mode=mode)
+    if enter_room(code, mode):
         st.query_params["raum"] = code
 
 
@@ -86,7 +144,7 @@ def join_duel():
         st.query_params.clear()
         s.error = "Diesen Raum gibt es nicht mehr. Erstelle einfach ein neues Duell."
         return
-    enter_room(code, "multi")
+    enter_room(code, rooms.room_mode(db, code))
 
 
 def ignore_invite():
@@ -97,9 +155,9 @@ def rematch():
     """Neue Runde: im Duell mit derselben Person, sonst alleine."""
     mode = s.mode
     rooms.leave_room(db, s.player_id)
-    if mode == "multi":
+    if mode != "solo":
         code = rooms.rematch_room(db, s.room)
-        if enter_room(code, "multi"):
+        if enter_room(code, mode):
             st.query_params["raum"] = code
     else:
         play_solo()
@@ -109,10 +167,9 @@ def leave():
     """Raum verlassen und zurück ins Menü. Der Spitzname bleibt."""
     if "player_id" in s:
         rooms.leave_room(db, s.player_id)
-    nick = s.get("nick")
+    keep = {key: s[key] for key in ("nick", "look", "designed") if key in s}
     s.clear()
-    if nick:
-        s.nick = nick
+    s.update(keep)
     st.query_params.clear()
 
 
@@ -133,8 +190,9 @@ def start_question():
     s.deadline = time.time() + SECONDS_PER_QUESTION
 
 
+@shared
 def next_question():
-    if round_over() or not question_over():
+    if stale() or round_over() or not question_over():
         return
     s.number += 1
     start_question()
@@ -156,7 +214,9 @@ def question_over():
 
 
 def round_over():
-    """Im Duell: sobald es einen Sieger gibt. Alleine: Ziel erreicht."""
+    """Im Duell: sobald es einen Sieger gibt. Sonst: Ziel erreicht oder (Koop) jemand ist weg."""
+    if s.mode == "coop" and len(rooms.players_in(db, s.room)) < 2:
+        return True
     if s.mode == "multi" and rooms.winner(db, s.room):
         return True
     return solved_count() >= GOAL
@@ -207,9 +267,13 @@ def hit(points):
     s.best_streak = max(s.best_streak, s.streak)
 
 
+check_clock = shared(time_is_up)
+
+
+@shared
 def guess(letter):
     """Einen Buchstaben raten."""
-    if time_is_up() or question_over() or letter in s.guessed:
+    if stale() or time_is_up() or question_over() or letter in s.guessed:
         return
     word, _, rarity, _ = current()
     prev = s.lives
@@ -220,13 +284,16 @@ def guess(letter):
     else:
         s.lives -= 1
         s.streak = 0
+    if s.mode == "coop":
+        s.message = f"{s.nick} rät {letter}: {'Treffer!' if letter in word else 'daneben.'}"
     finish_move(prev)
 
 
+@shared
 def solve():
     """Das ganze Wort raten."""
     answer = normalize(s.answer)
-    if not answer or time_is_up() or question_over():
+    if not answer or stale() or time_is_up() or question_over():
         return
     word, _, rarity, _ = current()
     prev = s.lives
@@ -234,7 +301,7 @@ def solve():
         bonus = answer_bonus(word, s.guessed, rarity)
         s.guessed.extend(hidden_letters(word, s.guessed))
         hit(bonus)
-        s.message = "Volltreffer!"
+        s.message = f"Volltreffer von {s.nick}!"
     else:
         s.lives = max(0, s.lives - WRONG_ANSWER_COST)
         s.streak = 0
@@ -257,7 +324,7 @@ def key_pressed():
 
 @st.fragment(run_every="1s")
 def timer():
-    if time_is_up():
+    if check_clock():
         st.rerun()  # ganze Seite neu zeichnen
     seconds_left = max(0, math.ceil(s.deadline - time.time()))
     st.html(timer_html(seconds_left, round(s.deadline - s.question_started)))
@@ -278,6 +345,20 @@ def race():
 
 
 @st.fragment(run_every="1s")
+def team():
+    """Koop: zeigt die Züge des Teampartners, sobald sie passieren."""
+    rooms.still_here(db, s.player_id)
+    pull_team()
+    if round_over() or snapshot() != s.seen:
+        st.rerun()
+    looks = rooms.looks(db, s.room)
+    st.html('<div style="display:flex;justify-content:center;gap:24px">' + "".join(
+        f'<div style="text-align:center;width:90px">{lobby.figure_html(looks[player_id], 56)}{escape(name)}</div>'
+        for player_id, name, *_ in rooms.players_in(db, s.room)) + "</div>")
+    st.html(race_html([("TEAM", solved_count(), s.lives, f"{s.score} P", True)], GOAL, MAX_LIVES))
+
+
+@st.fragment(run_every="1s")
 def waiting_room():
     """Die Lobby: wer ist da, wer ist bereit, und der Countdown."""
     rooms.still_here(db, s.player_id)
@@ -285,9 +366,10 @@ def waiting_room():
     ready = rooms.ready_players(db)
     start_at = rooms.try_start(db, s.room)
     if start_at and time.time() >= start_at:
-        start_question()
+        begin_team() if s.mode == "coop" else start_question()
         st.rerun()
-    st.html(lobby.slots_html([(name, player_id in ready, player_id == s.player_id)
+    looks = rooms.looks(db, s.room)
+    st.html(lobby.slots_html([(name, player_id in ready, player_id == s.player_id, looks[player_id])
                               for player_id, name, *_ in players]))
     if start_at:
         st.html(lobby.banner_html(f"Start in {max(1, math.ceil(start_at - time.time()))} ..."))
@@ -329,8 +411,20 @@ def name_screen():
         st.form_submit_button("Weiter", type="primary", on_click=set_nick, width="stretch")
 
 
+def design_screen():
+    st.html(lobby.banner_html("DEINE FIGUR"))
+    st.html(lobby.figure_html(s.look, 150))
+    for part, (title, _) in avatar.PARTS.items():
+        with st.container(horizontal=True, wrap=False, vertical_alignment="center", key=f"row_{part}"):
+            st.button("<", key=f"prev_{part}", on_click=change_look, args=(part, -1))
+            st.html(f'<div style="text-align:center;line-height:1.1">{title}<br>'
+                    f'<span style="color:#ffd93b">{avatar.option_name(s.look, part)}</span></div>')
+            st.button(">", key=f"next_{part}", on_click=change_look, args=(part, 1))
+    st.button("Fertig", key="done", on_click=finish_design, type="primary", width="stretch")
+
+
 def menu_screen():
-    st.html(lobby.hello_html(s.nick))
+    st.html(lobby.hello_html(s.nick, s.look))
     invite = st.query_params.get("raum")
     if invite:
         st.html(lobby.banner_html(f"Einladung: Raum {invite}", "#fff"))
@@ -338,12 +432,16 @@ def menu_screen():
         st.button("Einladung ignorieren", key="ignore", on_click=ignore_invite, width="stretch")
         return
     st.button("Einzelspieler", key="solo", on_click=play_solo, type="primary", width="stretch")
-    st.button("Mehrspieler", key="multi", on_click=create_duel, type="primary", width="stretch")
+    st.button("Mehrspieler: Duell", key="multi", on_click=create_duel, type="primary", width="stretch")
+    st.button("Mehrspieler: Koop", key="coop", on_click=create_duel, args=("coop",), type="primary", width="stretch")
+    st.button("Figur ändern", key="design", on_click=open_designer, width="stretch")
     st.button("Namen ändern", key="rename", on_click=change_nick, type="tertiary")
 
 
 def lobby_screen():
     st.html(lobby.banner_html(f"RAUM {s.room}", "#fff"))
+    if s.mode == "coop":
+        st.caption("Koop: Ihr ratet zusammen am selben Wort und teilt euch Herz und Punkte.")
     waiting_room()
     invite_link()
     st.button("Lobby verlassen", key="leave", on_click=leave, width="stretch")
@@ -354,8 +452,11 @@ def game_screen():
     st.html(lobby.game_style_html(topic))
     show_toasts()
     over = question_over()
+    s.shown, s.seen = s.number, snapshot()
 
-    if s.mode == "multi":
+    if s.mode == "coop":
+        team()
+    elif s.mode == "multi":
         race()
     else:
         st.html(race_html([(s.nick, solved_count(), s.lives, f"{s.score} P", True)], GOAL, MAX_LIVES))
@@ -406,16 +507,31 @@ def game_screen():
     st.button("Runde abbrechen", key="quit", on_click=leave, type="tertiary")
 
 
+def figure(name, look, place, me):
+    """Ein Eintrag fürs Siegerpodest."""
+    rows, colors = avatar.pixels(look)
+    return {"name": name, "place": place, "rows": rows, "colors": colors, "me": me}
+
+
 def podium_players(won_by):
     """Wer steht wo auf dem Podest? Sieger auf Platz 1, der andere auf Platz 2."""
     players = []
+    looks = rooms.looks(db, s.room)
     for player_id, name, _, _ in rooms.all_seats(db, s.room):
         place = 1 if won_by and player_id == won_by[0] else 2
         if not any(p["place"] == place for p in players):
-            players.append({"name": name, "place": place, "shirt": lobby.SHIRTS[place - 1],
-                            "me": player_id == s.player_id})
+            players.append(figure(name, looks[player_id], place, player_id == s.player_id))
     if not any(p["me"] for p in players):  # wer schon weg ist, steht trotzdem drauf
-        players.append({"name": s.nick, "place": 2, "shirt": lobby.SHIRTS[1], "me": True})
+        players.append(figure(s.nick, s.look, 2, True))
+    return players
+
+
+def team_podium():
+    """Koop: beide stehen als Team auf dem Podest (wer zusieht, auf Platz 1)."""
+    looks = rooms.looks(db, s.room)
+    others = [seat for seat in rooms.all_seats(db, s.room) if seat[0] != s.player_id]
+    players = [figure(s.nick, s.look, 1, True)]
+    players += [figure(name, looks[player_id], 2, False) for player_id, name, *_ in others[:1]]
     return players
 
 
@@ -428,9 +544,13 @@ def result_screen():
         components.podium(title, podium_players(won_by), confetti=i_won)
         if won_by and won_by[2] == "weg":
             st.caption("Entschieden, weil die andere Person das Spiel verlassen hat.")
+    elif s.mode == "coop":
+        won = solved_count() >= GOAL
+        components.podium("TEAM-SIEG!" if won else "SPIEL VORBEI", team_podium(), confetti=won)
+        if not won:
+            st.caption("Dein Teampartner hat das Spiel verlassen.")
     else:
-        components.podium("GESCHAFFT!", [{"name": s.nick, "place": 1, "shirt": lobby.SHIRTS[0], "me": True}],
-                          confetti=True)
+        components.podium("GESCHAFFT!", [figure(s.nick, s.look, 1, True)], confetti=True)
 
     fastest = f"{s.fastest:.1f} s" if s.fastest is not None else "–"
     st.html(stats_html([("Punkte", s.score), ("Richtig", f"{solved_count()}/{GOAL}"),
@@ -449,7 +569,10 @@ def result_screen():
 if "player_id" in s and not rooms.room_exists(db, s.room):
     leave()
 
+s.setdefault("look", avatar.DEFAULT)
 in_game = "player_id" in s and s.started
+if in_game and s.mode == "coop":
+    pull_team()
 playing = in_game and not round_over()
 components.musik("spiel" if playing else "sieg" if in_game else "menu")
 if playing:
@@ -461,6 +584,8 @@ else:
             st.html(lobby.title_html())
         if "nick" not in s:
             name_screen()
+        elif not s.get("designed"):
+            design_screen()
         elif "player_id" not in s:
             menu_screen()
         elif not s.started:

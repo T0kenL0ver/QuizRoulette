@@ -6,6 +6,8 @@ Alles ist selbst aus kleinen Rechtecken gezeichnet, es gibt keine Bilddateien.
 from html import escape
 from urllib.parse import quote
 
+from my_first_app import avatar
+
 
 def rect(x, y, width, height, color):
     return f"<rect x='{x}' y='{y}' width='{width}' height='{height}' fill='{color}'/>"
@@ -145,44 +147,42 @@ def title_html():
     return f'<div role="img" aria-label="Herzschlag-Quiz">{lines}</div>'
 
 
-def figure_url(shirt):
-    """Eine kleine Spielfigur."""
-    parts = [
-        rect(2, 0, 4, 1, "#6e4b2a"), rect(2, 1, 4, 3, "#f2c49b"), rect(3, 2, 1, 1, "#222"), rect(5, 2, 1, 1, "#222"),
-        rect(1, 4, 6, 4, shirt), rect(0, 4, 1, 3, shirt), rect(7, 4, 1, 3, shirt),
-        rect(2, 8, 1, 2, "#334"), rect(5, 8, 1, 2, "#334"),
-    ]
-    return svg_url(8, 10, parts, fit="xMidYMid meet")
+def figure_url(look):
+    """Die Spielfigur als Bild."""
+    rows, colors = avatar.pixels(look)
+    parts = [rect(x, y, 1, 1, colors[char]) for y, row in enumerate(rows) for x, char in enumerate(row) if char != "."]
+    return svg_url(8, len(rows), parts, fit="xMidYMid meet")
 
 
-SHIRTS = ["#e74c3c", "#3d6db5"]
-
-
-def hello_html(name):
-    """Begrüßung im Menü: deine Figur hüpft."""
+def figure_html(look, height=130):
+    """Die Figur groß, hüpfend (für den Designer und das Menü)."""
     return (
         "<style>@keyframes hop{50%{transform:translateY(-8px)}}</style>"
-        '<div style="text-align:center">'
-        f'<div style="height:72px;animation:hop .8s steps(3) infinite;background:url(&quot;{figure_url(SHIRTS[0])}'
-        '&quot;) center/contain no-repeat"></div>'
-        f'<div style="font-size:22px;margin-top:6px">Hallo {escape(name)}!</div></div>'
+        f'<div style="height:{height}px;animation:hop .8s steps(3) infinite;'
+        f'background:url(&quot;{figure_url(look)}&quot;) center/contain no-repeat"></div>'
     )
 
 
+def hello_html(name, look):
+    """Begrüßung im Menü."""
+    return (f'<div style="text-align:center">{figure_html(look, 90)}'
+            f'<div style="font-size:24px;margin-top:6px">Hallo {escape(name)}!</div></div>')
+
+
 def slots_html(players):
-    """Zwei Plätze. players: [(Name, bereit?, bist du es?), ...]"""
+    """Zwei Plätze. players: [(Name, bereit?, bist du es?, Figur), ...]"""
     boxes = ""
-    for number, shirt in enumerate(SHIRTS):
+    for number in range(2):
         taken = number < len(players)
-        name, is_ready, is_me = players[number] if taken else ("frei ...", False, False)
+        name, is_ready, is_me, look = players[number] if taken else ("frei ...", False, False, avatar.DEFAULT)
         status = "BEREIT" if is_ready else "nicht bereit" if taken else "wartet"
         border = "#2ecc71" if is_ready else "#fff"
-        figure = figure_url(shirt if taken else "#555")
+        figure = figure_url(look)
         boxes += (
             f'<div style="flex:1;min-width:0;text-align:center;padding:8px;'
             f'border:4px {"solid" if taken else "dashed"} {border};background:rgba(0,0,0,.2)">'
             f'<div style="font-size:15px;opacity:.7">SPIELER {number + 1}{" (DU)" if is_me else ""}</div>'
-            f'<div style="height:60px;margin:6px 0;background:url(&quot;{figure}&quot;) center/contain no-repeat;'
+            f'<div style="height:80px;margin:6px 0;background:url(&quot;{figure}&quot;) center/contain no-repeat;'
             f'opacity:{1 if taken else 0.35}"></div>'
             f'<div style="font-weight:bold;overflow:hidden;white-space:nowrap">{escape(name)}</div>'
             f'<div style="margin-top:4px;font-size:16px;font-weight:bold;color:{"#2ecc71" if is_ready else "#aaa"}">'
@@ -215,6 +215,8 @@ def style_html():
     """Hintergrund und Rahmen für Menü, Lobby und Ergebnis."""
     return f"""<style>{BUTTONS}
   .stApp {{ background:url("{paris_url()}") center bottom / cover no-repeat; }}
+  [class*="st-key-row_"] > div:nth-child(2) {{ flex:1; }}
+  [class*="st-key-row_"] button {{ min-width:56px; font-size:26px; }}
   .st-key-lobby {{
     background:rgba(18,10,45,.9); border:4px solid #fff; padding:24px; max-width:460px; margin:0 auto;
     box-shadow:0 0 0 4px #ff3d81, 0 0 0 8px #000, 0 0 34px 10px rgba(255,61,129,.55);

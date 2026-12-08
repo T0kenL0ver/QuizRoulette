@@ -39,7 +39,7 @@ export default function (component) {
 """
 
 PODIUM_CSS = """
-.scene { position:relative; height:330px; overflow:hidden; user-select:none; cursor:pointer;
+.scene { position:relative; height:350px; overflow:hidden; user-select:none; cursor:pointer;
          font-family:"VT323", monospace; color:#fff; touch-action:manipulation; }
 .title { text-align:center; font-weight:bold; font-size:22px; color:#ffd93b; text-shadow:3px 3px 0 #000;
          padding-top:6px; }
@@ -72,20 +72,17 @@ PODIUM_CSS = """
 """
 
 PODIUM_JS = """
-const FIGURE = ["..hhhh..", ".hssssh.", ".skssks.", ".ssssss.", "..ssss..", ".tttttt.",
-                "tttttttt", "t.tttt.t", "..tttt..", "..p..p..", "..p..p.."]
 const CROWN = ["y..yy..y", "yyyyyyyy"]
 const PLACES = { 1: ["#f1c40f", 120], 2: ["#bdc3c7", 80], 3: ["#cd7f32", 50] }
 const state = new WeakMap()
 
-function figure(shirt, crown) {
-  const colors = { h: "#6e4b2a", s: "#f2c49b", k: "#222", t: shirt, p: "#334", y: "#ffd93b" }
-  const rows = (crown ? CROWN : ["........", "........"]).concat(FIGURE)
+function figure(player, crown) {
+  const rows = (crown ? CROWN : ["........", "........"]).concat(player.rows)
   const el = document.createElement("div")
   el.className = "fig idle"
   for (const row of rows) for (const ch of row) {
     const px = document.createElement("div")
-    if (colors[ch]) px.style.background = colors[ch]
+    if (player.colors[ch]) px.style.background = player.colors[ch]
     el.appendChild(px)
   }
   return el
@@ -127,7 +124,7 @@ export default function (component) {
     const column = document.createElement("div")
     column.className = "column"
     if (player) {
-      const fig = figure(player.shirt, place === 1)
+      const fig = figure(player, place === 1)
       column.appendChild(fig)
       const name = document.createElement("div")
       name.className = "name"
@@ -302,7 +299,7 @@ def pressed_key():
 
 
 def podium(title, players, confetti):
-    """players: [{"name", "place" (1-3), "shirt" (Farbe), "me" (True/False)}]."""
+    """players: [{"name", "place" (1-3), "rows", "colors" (die Figur), "me" (True/False)}]."""
     _PODIUM(key="podium", data={"title": title, "players": players, "confetti": confetti})
 
 
