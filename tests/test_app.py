@@ -1,10 +1,13 @@
 import time
-from datetime import date
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from my_first_app import avatar, database, lobby, records, rooms, worlds
+import copy
+import json
+from datetime import date
+
+from my_first_app import avatar, database, jump, lobby, profile, records, rooms, story, world, worlds
 from my_first_app.hangman import (
     GOAL, MAX_LIVES, answer_bonus, combo_multiplier, letter_points, normalize, show_word, speed_bonus,
 )
@@ -143,6 +146,13 @@ def test_rematch_puts_both_in_the_same_new_room(tmp_path):
 
 # --- Die App selbst ---
 
+def walk_in(app, place):
+    """So als ob die Figur in der Welt zu einem Gebäude läuft und E drückt."""
+    app.session_state["place"] = place
+    app.run()
+    assert not app.exception
+
+
 def open_app(name, room=None):
     app = AppTest.from_file(MAIN, default_timeout=20)
     if room:
@@ -152,7 +162,7 @@ def open_app(name, room=None):
     app.button[0].click().run()  # "Weiter"
     app.button(key="done").click().run()  # Figur ist fertig
     if not room:
-        app.button(key="go_quiz").click().run()  # in der Welt: Quiznight betreten
+        walk_in(app, "quiz")  # in der Welt: Quiznight betreten
     assert not app.exception
     return app
 
@@ -191,7 +201,7 @@ def test_name_is_needed_first(tmp_path, monkeypatch):
     app.text_input(key="nick_input").set_value("Ada")
     app.button[0].click().run()
     app.button(key="done").click().run()
-    app.button(key="go_quiz").click().run()
+    walk_in(app, "quiz")
     assert app.button(key="solo") and app.button(key="multi")
     assert not app.expander  # keine Erfolge, keine Anleitung mehr
 
@@ -331,11 +341,12 @@ def test_designed_figure_is_saved_for_the_other_player(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     app = open_app("Ada")
     app.button(key="back").click().run()
-    app.button(key="go_boutique").click().run()
+    app.button(key="settings").click().run()
+    app.button(key="set_figure").click().run()
     app.button(key="next_frisur").click().run()
     app.button(key="prev_shirt").click().run()
     app.button(key="done").click().run()
-    app.button(key="go_quiz").click().run()
+    walk_in(app, "quiz")
     app.button(key="multi").click().run()
     assert rooms.looks(database.connect(), app.session_state["room"])[app.session_state["player_id"]] == "1,0,7,0,0,0,0"
 
@@ -403,10 +414,11 @@ def test_world_comes_after_the_figure(tmp_path, monkeypatch):
     app.button[0].click().run()
     app.button(key="done").click().run()
     assert not app.exception
-    assert app.button(key="go_quiz") and app.button(key="go_records")
-    app.button(key="go_records").click().run()
+    assert app.button(key="settings") and app.button(key="missions")
+    assert not app.expander  # keine Schnellreise mehr
+    walk_in(app, "records")
     app.button(key="back").click().run()
-    assert app.button(key="go_quiz")
+    assert app.button(key="settings")
 
 
 def test_records_keep_the_best_score_per_name(tmp_path):
@@ -476,11 +488,12 @@ def test_both_meet_in_the_world_and_in_quiznight(tmp_path, monkeypatch):
     db = database.connect()
     assert [v[1] for v in worlds.visitors(db, ada.session_state["world"])] == ["Ada", "Bo"]
 
-    ada.button(key="go_quiz").click().run()
+    walk_in(ada, "quiz")
     ada.button(key="coop").click().run()
     assert worlds.waiting_quiz(db, ada.session_state["world"])[1:] == ("coop", 1)  # 1/2
 
-    bo.button(key="go_quiz").click().run()  # Bo betritt Quiznight und ist direkt dabei
+    walk_in(bo, "quiz")  # Bo betritt Quiznight und sieht: 1/2 wartet
+    bo.button(key="join_waiting").click().run()
     assert bo.session_state["room"] == ada.session_state["room"]
     assert worlds.waiting_quiz(db, ada.session_state["world"]) is None
     begin_race(ada, bo)
@@ -504,6 +517,239 @@ def test_join_world_with_a_code(tmp_path, monkeypatch):
     app.text_input(key="nick_input").set_value("Ada")
     app.button[0].click().run()
     app.button(key="done").click().run()
+    app.button(key="settings").click().run()  # der Code eines Freundes steht in den Einstellungen
     app.text_input(key="friend_code").set_value(code.lower())
-    next(b for b in app.button if b.label == "In seine Welt").click().run()
+    next(b for b in app.button if b.label == "In seine Welt wechseln").click().run()
     assert app.session_state["world"] == code
+
+
+# --- Fortschritt: Level, Pips, Erfolge, Missionen ---
+
+def test_levels_get_harder():
+    assert profile.level_info(0) == (1, 0, 100)
+    assert profile.level_info(100) == (2, 0, 150)
+    assert profile.level_info(260) == (3, 10, 200)
+
+
+def test_events_unlock_achievements_and_level_ups():
+    player = profile.new()
+    messages = profile.record(player, "quiz_solved")
+    assert "erste_frage" in player["achievements"] and player["pips"] == 20
+    assert any("Erste Antwort" in text for text in messages)
+    messages = profile.give(player, xp=100)
+    assert any("LEVEL 2" in text for text in messages)
+    assert profile.record(player, "quiz_solved") == []  # Erfolge gibt es nur einmal
+
+
+def test_daily_quests_and_streak():
+    player = profile.new()
+    profile.new_day(player, date(2026, 12, 1))
+    assert len(player["quests"]["ids"]) == 3 and player["streak"]["count"] == 1
+    profile.new_day(player, date(2026, 12, 2))
+    assert player["streak"]["count"] == 2
+    profile.new_day(player, date(2026, 12, 4))  # einen Tag verpasst
+    assert player["streak"]["count"] == 1
+    for key in player["quests"]["ids"]:
+        _, _, counter, target, _, _ = profile.quest(key)
+        profile.record(player, counter, target)
+    assert len(player["quests"]["done"]) == 3
+    other = profile.new()
+    profile.new_day(other, date(2026, 12, 4))
+    assert other["quests"]["ids"] == player["quests"]["ids"]  # am selben Tag für alle gleich
+
+
+def test_saved_profile_survives_and_bad_text_is_ignored():
+    player = profile.new()
+    profile.give(player, 50, 7)
+    assert profile.load(profile.dump(player)) == player
+    assert profile.load("kaputt{") == profile.new()
+    assert profile.load('{"xp": 5, "hacker": 1}')["xp"] == 5
+
+
+def test_locked_outfits_can_be_bought_or_earned():
+    player = profile.new()
+    assert profile.unlocked(player, "outfit", 1)  # alte Outfits sind frei
+    assert not profile.unlocked(player, "outfit", 10)  # Pirat: 150 Pips
+    assert profile.buy(player, "outfit", 10) == []  # zu wenig Pips
+    player["pips"] = 200
+    assert profile.buy(player, "outfit", 10) and player["pips"] == 50
+    assert profile.unlocked(player, "outfit", 10)
+    assert not profile.unlocked(player, "outfit", 9)  # Ninja ab Level 3
+    profile.give(player, xp=260)
+    assert profile.unlocked(player, "outfit", 9)
+    for part, number in profile.LOCKS:
+        assert number < len(avatar.PARTS[part][1]), (part, number)
+        assert profile.lock_text(part, number)
+
+
+# --- Jump World ---
+
+def test_jump_levels_can_be_finished():
+    assert len(jump.LEVELS) >= 6
+    for level in jump.LEVELS:
+        rows = level["map"]
+        assert set("".join(rows)) <= set(".#%=M^~BoE*SCF"), level["name"]
+        assert "".join(rows).count("S") == 1 and "".join(rows).count("F") == 1
+        assert jump.reachable_problems(rows) == [], level["name"]
+        assert level["theme"] in jump.THEME_NAMES
+
+
+def test_jump_crowns_and_score():
+    coins, _ = jump.totals(0)
+    assert jump.crowns(0, None) == 0
+    assert jump.crowns(0, {"coins": 1, "perfect": False}) == 1
+    assert jump.crowns(0, {"coins": coins, "perfect": True}) == 3
+    fast = {"coins": 10, "gems": [0], "time": 30, "deaths": 0}
+    assert jump.score(fast) > jump.score({**fast, "deaths": 3})
+
+
+# --- Prison Break ---
+
+def test_every_story_ending_can_be_reached():
+    seen, todo, scenes, endings = set(), [story.fresh()], set(), set()
+    while todo:
+        state = todo.pop()
+        key = json.dumps([state["scene"], sorted(state["items"]), sorted(state["flags"])])
+        if key in seen:
+            continue
+        seen.add(key)
+        scenes.add(state["scene"])
+        here = story.scene(state)
+        if here.get("ending"):
+            endings.add(here["ending"])
+            continue
+        if here.get("caught"):
+            story.retry(state)
+            todo.append(state)
+            continue
+        moves = [lambda st, n=n: story.choose(st, n) for n, _, ok in story.options(state) if ok]
+        if here.get("code"):
+            moves += [lambda st, g=guess: story.try_code(st, g) for guess in (here["code"][0], "0000")]
+        assert moves, state["scene"]  # keine Sackgasse
+        for move in moves:
+            nxt = copy.deepcopy(state)
+            move(nxt)
+            todo.append(nxt)
+    assert endings == set(story.ENDINGS)
+    assert scenes == set(story.SCENES)
+    for name, here in story.SCENES.items():
+        assert here["art"] in story.ART, name
+        for choice in here.get("choices", []):
+            assert choice["to"] in story.SCENES, (name, choice["to"])
+
+
+def test_story_items_checkpoints_and_code():
+    state = story.fresh()
+    assert story.chapter_name(state) == "KAPITEL 1: DIE ZELLE"
+    story.arrive(state, "nacht")
+    assert ("Mit dem Draht das Schloss knacken (fehlt: Draht)", False) in [o[1:] for o in story.options(state)]
+    story.arrive(state, "buero_tuer")
+    story.try_code(state, "1234")
+    assert state["scene"] == "buero_falsch"
+    story.arrive(state, "buero_tuer")
+    story.try_code(state, "1971")
+    assert "Beweisfoto" in state["items"]
+    story.arrive(state, "erwischt_alarm")
+    story.retry(state)
+    assert state["scene"] == "nacht" and "Beweisfoto" not in state["items"]
+    assert "Erste" not in story.scene_html(state, avatar.DEFAULT)
+
+
+# --- Welt-Karten ---
+
+def test_maps_are_connected_and_complete():
+    places = set()
+    for map_id, info in world.MAPS.items():
+        for side, other in (("left", "right"), ("right", "left")):
+            if info[side]:
+                assert world.MAPS[info[side]][other] == map_id  # Rückweg passt
+        for _, x, width, _ in info["stations"]:
+            assert 0 < x and x + width < info["width"]
+        places |= {station[0] for station in info["stations"]}
+        assert all(0 < x < info["width"] for x, _ in info["stars"])
+    assert {"quiz", "boutique", "missions", "records", "jump", "prison", "trophies"} <= places
+
+
+# --- Neue Orte in der App ---
+
+def world_app(tmp_path, monkeypatch, name="Ada"):
+    monkeypatch.chdir(tmp_path)
+    app = AppTest.from_file(MAIN, default_timeout=20).run()
+    app.text_input(key="nick_input").set_value(name)
+    app.button[0].click().run()
+    app.button(key="done").click().run()
+    assert not app.exception
+    return app
+
+
+def test_jump_world_menu_and_finish(tmp_path, monkeypatch):
+    app = world_app(tmp_path, monkeypatch)
+    walk_in(app, "jump")
+    assert app.button(key="level_0") and app.button(key="level_1").disabled
+    app.button(key="level_0").click().run()
+    assert not app.exception and app.session_state["jump_level"] == 0
+    app.button(key="jump_back").click().run()
+    assert app.button(key="level_0")
+
+
+def test_prison_break_can_be_played(tmp_path, monkeypatch):
+    app = world_app(tmp_path, monkeypatch)
+    walk_in(app, "prison")
+    app.button(key="story_new").click().run()
+    app.button(key="choice_0").click().run()  # umsehen
+    app.button(key="choice_0").click().run()  # Draht
+    assert "Draht" in app.session_state["profile"]["story"]["items"]
+    assert app.session_state["profile"]["xp"] > 0
+    app.button(key="story_pause").click().run()
+    assert app.button(key="story_continue")
+    assert not app.exception
+
+
+def test_missions_trophies_and_settings(tmp_path, monkeypatch):
+    app = world_app(tmp_path, monkeypatch)
+    walk_in(app, "missions")
+    assert len(app.session_state["profile"]["quests"]["ids"]) == 3
+    app.button(key="back").click().run()
+    walk_in(app, "trophies")
+    assert "Erfolge: 0/" in app.markdown[0].value
+    app.button(key="back").click().run()
+    app.button(key="settings").click().run()
+    assert app.button(key="reset").disabled
+    app.checkbox(key="reset_sure").check().run()
+    app.button(key="reset").click().run()
+    assert not app.exception
+
+
+def test_locked_look_needs_unlocking(tmp_path, monkeypatch):
+    app = world_app(tmp_path, monkeypatch)
+    app.button(key="settings").click().run()
+    app.button(key="set_figure").click().run()
+    for _ in range(10):
+        app.button(key="next_outfit").click().run()  # Pirat
+    assert app.button(key="done").disabled
+    app.session_state["profile"]["pips"] = 500
+    app.run()
+    app.button(key="buy_outfit").click().run()
+    assert not app.button(key="done").disabled
+    assert app.session_state["profile"]["pips"] == 350
+
+
+def test_quiz_gives_xp_and_pips(tmp_path, monkeypatch):
+    app = solo(tmp_path, monkeypatch)
+    for number in range(GOAL):
+        win_question(app, last=number == GOAL - 1)
+    app.run()
+    player = app.session_state["profile"]
+    assert player["stats"]["quiz_solved"] == GOAL and player["stats"]["quiz_won"] == 1
+    assert player["xp"] >= 10 * GOAL and player["pips"] > 0
+
+
+def test_very_old_record_table_is_replaced(tmp_path):
+    path = str(tmp_path / "old.db")
+    old = __import__("sqlite3").connect(path)
+    old.execute("CREATE TABLE highscores (id INTEGER PRIMARY KEY, score INTEGER, solved INTEGER, played_on TEXT)")
+    old.commit()
+    old.close()
+    db = database.connect(path)
+    records.add(db, "Ada", "jump0", 120)
+    assert records.best(db, "jump0") == [("Ada", 120)]

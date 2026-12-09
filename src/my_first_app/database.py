@@ -29,6 +29,7 @@ NEW_COLUMNS = [
     ("seats", "look", "TEXT DEFAULT '0,0,0,0'"),
     ("rooms", "mode", "TEXT DEFAULT 'multi'"),
     ("rooms", "created", "REAL DEFAULT 0"),
+    ("visitors", "map", "TEXT DEFAULT 'altstadt'"),
 ]
 
 _prepared = set()  # Dateien, die in diesem Programmlauf schon eingerichtet wurden
@@ -41,6 +42,10 @@ def connect(path="app.db"):
     db = sqlite3.connect(path, check_same_thread=False, timeout=10)
     key = os.path.abspath(path)
     if key not in _prepared:
+        # Ganz alte Versionen hatten eine andere Rekord-Tabelle: die wird neu angelegt
+        columns = [row[1] for row in db.execute("PRAGMA table_info(highscores)")]
+        if columns and "mode" not in columns:
+            db.execute("DROP TABLE highscores")
         for table in TABLES:
             db.execute(table)
         for table, column, kind in NEW_COLUMNS:

@@ -212,14 +212,15 @@ BUTTONS = """
 """
 
 
-def style_html():
-    """Hintergrund und Rahmen für Menü, Lobby und Ergebnis."""
+def style_html(wide=False):
+    """Hintergrund und Rahmen für Menü, Lobby und Ergebnis. wide: breiter Kasten (Geschichte, Erfolge)."""
+    width = 720 if wide else 460
     return f"""<style>{BUTTONS}
   .stApp {{ background:url("{paris_url()}") center bottom / cover no-repeat; }}
   [class*="st-key-row_"] > div:nth-child(2) {{ flex:1; }}
   [class*="st-key-row_"] button {{ min-width:56px; font-size:26px; }}
   .st-key-lobby {{
-    background:rgba(18,10,45,.9); border:4px solid #fff; padding:24px; max-width:460px; margin:0 auto;
+    background:rgba(18,10,45,.9); border:4px solid #fff; padding:24px; max-width:{width}px; margin:0 auto;
     box-shadow:0 0 0 4px #ff3d81, 0 0 0 8px #000, 0 0 34px 10px rgba(255,61,129,.55);
   }}
   @media (max-width: 640px) {{
@@ -269,3 +270,50 @@ def game_style_html(topic):
   .st-key-keys div {{ min-width:0; }}
   .st-key-keys button {{ min-width:0; min-height:46px; padding:0; font-size:24px; touch-action:manipulation; }}
 </style>"""
+
+
+# --- Fortschritt anzeigen ---
+
+def bar_html(have, need, color="#2ecc71", height=12):
+    """Ein Pixel-Balken, z. B. für XP oder Missionen."""
+    percent = 0 if not need else min(100, round(have / need * 100))
+    return (f'<div style="height:{height}px;border:2px solid #fff;background:#12082a">'
+            f'<div style="height:100%;width:{percent}%;background:{color}"></div></div>')
+
+
+def hud_html(name, level, xp_in, need, pips, quests_done, quests_total, streak):
+    """Die Leiste über der Welt: Name, Level mit XP-Balken, Pips, Missionen, Tage am Stück."""
+    def cell(text, color="#fff", size=20):
+        return f'<span style="white-space:nowrap;color:{color};font-size:{size}px">{text}</span>'
+
+    return (
+        '<div style="display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:20px;'
+        'background:#12082a;border:3px solid #fff;box-shadow:0 0 0 3px #000;padding:6px 10px">'
+        + cell(escape(name), "#ffd93b") + cell(f"LEVEL {level}")
+        + f'<div style="flex:1;min-width:90px">{bar_html(xp_in, need)}</div>'
+        + cell(f"{xp_in}/{need} XP", "#bfb3e6", 16) + cell(f"{pips} PIPS", "#5ff2ff")
+        + cell(f"MISSIONEN {quests_done}/{quests_total}") + cell(f"TAG {streak}", "#ff8a4c") + "</div>"
+    )
+
+
+def crowns_html(count, total=3, size=4):
+    """Kronen als Pixelbild: gold = geschafft, grau = noch offen."""
+    rows = ["y..y..y", "yy.yy.yy"[:7], "yyyyyyy", "yyyyyyy"]
+    crowns = ""
+    for number in range(total):
+        color = "#ffd93b" if number < count else "#4a4466"
+        parts = [rect(x, y, 1, 1, color) for y, row in enumerate(rows) for x, char in enumerate(row) if char == "y"]
+        crowns += (f'<div style="width:{7 * size}px;height:{4 * size}px;background:url(&quot;'
+                   f'{svg_url(7, 4, parts, fit="xMidYMid meet")}&quot;) center/contain no-repeat"></div>')
+    return f'<div style="display:inline-flex;gap:{size}px;vertical-align:middle">{crowns}</div>'
+
+
+def card_html(title, text, done, extra="", color="#ffd93b"):
+    """Ein Kästchen für Erfolge und Missionen."""
+    border, opacity = (color, 1) if done else ("#6b6290", 0.75)
+    mark = "GESCHAFFT" if done else ""
+    return (f'<div style="border:3px solid {border};padding:6px 10px;margin:6px 0;opacity:{opacity};'
+            f'background:rgba(10,6,34,.7)"><div style="display:flex;justify-content:space-between;gap:8px">'
+            f'<span style="color:{color if done else "#fff"}">{escape(title)}</span>'
+            f'<span style="color:#7be08a">{mark}</span></div>'
+            f'<div style="font-size:17px;opacity:.85">{escape(text)}</div>{extra}</div>')

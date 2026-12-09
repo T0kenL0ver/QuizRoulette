@@ -22,9 +22,9 @@ def exists(db, code):
 
 
 def visitors(db, code):
-    """Wer gerade da ist: [(id, name, figur, x, y, blickrichtung, gebäude), ...]"""
+    """Wer gerade da ist: [(id, name, figur, x, y, blickrichtung, gebäude, karte), ...]"""
     return db.execute(
-        "SELECT id, name, look, x, y, face, place FROM visitors WHERE world = ? AND last_seen > ? ORDER BY id",
+        "SELECT id, name, look, x, y, face, place, map FROM visitors WHERE world = ? AND last_seen > ? ORDER BY id",
         (code, time.time() - rooms.GONE_AFTER_SECONDS),
     ).fetchall()
 
@@ -47,8 +47,8 @@ def alive(db, visitor, name, look, place):
     return cursor.rowcount == 1
 
 
-def move(db, visitor, x, y, face):
-    db.execute("UPDATE visitors SET x = ?, y = ?, face = ? WHERE id = ?", (x, y, face, visitor))
+def move(db, visitor, x, y, face, map_id="altstadt"):
+    db.execute("UPDATE visitors SET x = ?, y = ?, face = ?, map = ? WHERE id = ?", (x, y, face, map_id, visitor))
     db.commit()
 
 

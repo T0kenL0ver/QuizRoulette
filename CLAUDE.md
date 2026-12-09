@@ -31,5 +31,9 @@ I am a Python beginner. Please follow these rules in this project.
 - `src/my_first_app/components.py` contains a little JavaScript. Python can't read
   key presses in the browser (letters, Enter, space to jump) or make live music.
   Everything else stays Python.
-- `src/my_first_app/world.py` is the walkable Pippop world (canvas), also JavaScript.
-- The game is called Pippop. Plan and architecture: see `PLAN.md`.
+- `src/my_first_app/world.py` is the walkable Pippop world (canvas, three maps), also JavaScript.
+- `src/my_first_app/jump.py` is the Jump World platformer (canvas), also JavaScript. The levels
+  themselves are Python data.
+- `components.py` also saves the player's progress in the browser (localStorage), because the
+  online server forgets its database on every restart.
+- The game is called Pippop. Plan and architecture: see `PLAN.md`. Prompt for future work: `PROMPT.md`.

@@ -1,6 +1,7 @@
 """Pippop: das Hauptprogramm. Starten mit: uv run streamlit run main.py
 
-Ablauf: Spitzname → Figur → begehbare Welt → Gebäude (z. B. Quiznight) → zurück in die Welt.
+Ablauf: Spitzname → Figur → begehbare Welt → Gebäude (Quiznight, Jump World, Prison Break, ...) → zurück.
+Der Spielstand (Level, Pips, Erfolge) wird im Browser gespeichert, siehe profile.py.
 """
 
 import functools
@@ -10,7 +11,7 @@ from html import escape
 
 import streamlit as st
 
-from my_first_app import avatar, components, database, lobby, records, rooms, world, worlds
+from my_first_app import avatar, components, database, jump, lobby, profile, records, rooms, story, world, worlds
 from my_first_app.hangman import (
     GOAL,
     MAX_LIVES,
@@ -38,6 +39,7 @@ SHARED = ["number", "guessed", "lives", "prev_lives", "pot", "score", "results",
 st.set_page_config(page_title="Pippop", layout="centered")
 db = database.connect()
 s = st.session_state
+s.setdefault("profile", profile.new())
 
 
 # =============================================================================
@@ -86,12 +88,45 @@ def snapshot():
     return [s.number, s.guessed, s.lives, s.failed, s.message]
 
 
+# --- Spielstand (Level, Pips, Erfolge) ---------------------------------------
+
+def note(messages):
+    """Meldungen sammeln. Sie erscheinen unten rechts als kleine Hinweise."""
+    s.setdefault("notes", []).extend(messages)
+
+
+def profile_loaded():
+    """Der Browser hat den gespeicherten Spielstand geschickt."""
+    saved = profile.load(components.loaded())
+    s.loaded = True
+    if saved["xp"] >= s.profile["xp"]:
+        s.profile = saved
+    if saved["name"] and "nick" not in s:
+        s.nick, s.look, s.designed = saved["name"], saved["look"], saved["designed"]
+        note([f"Willkommen zurück, {saved['name']}!"])
+
+
+def sync_profile():
+    """Name und Figur gehören auch zum Spielstand."""
+    if "nick" in s:
+        s.profile.update(name=s.nick, look=s.look, designed=bool(s.get("designed")))
+
+
 def change_look(part, step):
     s.look = avatar.change(s.look, part, step)
 
 
+def look_ready():
+    return profile.look_unlocked(s.profile, s.look, list(avatar.PARTS))
+
+
 def finish_design():
-    s.designed = True
+    if look_ready():
+        s.designed = True
+
+
+def buy_part(part, number):
+    note(profile.buy(s.profile, part, number))
 
 
 def open_designer():
@@ -175,10 +210,127 @@ def world_entered():
     target = world.entered()
     if target == "boutique":
         open_designer()
-    elif target == "rename":
-        change_nick()
     elif target:
         enter_building(target)
+
+
+def star_found():
+    """Ein Stern in der Welt. Alle Sterne eines Ortes = Feuerwerk und Bonus."""
+    found = world.star()
+    if not found:
+        return
+    map_id, number = found
+    stars = s.profile["stars"].setdefault(map_id, [])
+    if number in stars:
+        return
+    stars.append(number)
+    note(profile.record(s.profile, "stars"))
+    if len(stars) == world.star_total(map_id):
+        note([f"ALLE STERNE: {world.MAPS[map_id]['name']}! +50 XP, +100 Pips"])
+        note(profile.give(s.profile, 50, 100))
+        complete = sum(len(s.profile["stars"].get(key, [])) == world.star_total(key) for key in world.MAPS)
+        note(profile.reach(s.profile, "maps_complete", complete))
+    s.dirty = True  # einmal die ganze Seite neu zeichnen, damit gespeichert wird
+
+
+def reset_progress():
+    s.profile = profile.new()
+    sync_profile()
+    note(["Spielstand gelöscht."])
+
+
+# --- Jump World ---------------------------------------------------------------
+
+def jump_start(level):
+    s.jump_level = level
+    s.jump_run = s.get("jump_run", 0) + 1
+    s.pop("jump_result", None)
+
+
+def jump_menu():
+    for key in ("jump_level", "jump_result"):
+        s.pop(key, None)
+
+
+def jump_done():
+    """Level geschafft: Bestwerte merken und belohnen."""
+    result = jump.result()
+    if not result or s.get("jump_level") is None:
+        return
+    level = result["level"]
+    coins, gems = result["coins"], result["gems"]
+    old = s.profile["jump"].get(str(level))
+    best = dict(old or {})
+    first = old is None
+    new_gems = [gem for gem in gems if gem not in best.get("gems", [])]
+    best["coins"] = max(best.get("coins", 0), coins)
+    best["gems"] = sorted(set(best.get("gems", [])) | set(gems))
+    best["time"] = min(best.get("time", 9999), result["time"])
+    best["perfect"] = best.get("perfect", False) or result["deaths"] == 0
+    best["score"] = max(best.get("score", 0), jump.score(result))
+    s.profile["jump"][str(level)] = best
+    xp = 30 + coins + 25 * len(new_gems) + (50 if first else 0)
+    pips = coins // 2 + 15 * len(new_gems) + (20 if first else 0)
+    messages = profile.give(s.profile, xp, pips)
+    messages += profile.record(s.profile, "jump_level")
+    messages += profile.record(s.profile, "jump_coins", coins)
+    if result["deaths"] == 0:
+        messages += profile.record(s.profile, "jump_perfect")
+    jumps = s.profile["jump"]
+    messages += profile.reach(s.profile, "jump_cleared", len(jumps))
+    messages += profile.reach(s.profile, "jump_gems", sum(len(b.get("gems", [])) for b in jumps.values()))
+    messages += profile.reach(s.profile, "jump_crowns", sum(jump.crowns(int(k), b) for k, b in jumps.items()))
+    if s.get("nick"):
+        records.add(db, s.nick, f"jump{level}", jump.score(result))
+    note(messages)
+    s.jump_result = {**result, "xp": xp, "pips": pips, "new_gems": len(new_gems), "first": first,
+                     "score": jump.score(result)}
+
+
+# --- Prison Break -------------------------------------------------------------
+
+def story_state():
+    if not s.profile["story"].get("scene"):
+        s.profile["story"] = story.fresh(s.profile["story"])
+    return s.profile["story"]
+
+
+def story_reward(outcome):
+    new_scene, new_ending = outcome
+    if new_scene:
+        note(profile.give(s.profile, xp=5))
+        note(profile.record(s.profile, "story_scene"))
+    if new_ending:
+        title = story.ENDINGS[new_ending][0]
+        note([f"NEUES ENDE: {title}! +100 XP, +60 Pips"])
+        note(profile.give(s.profile, 100, 60))
+        note(profile.reach(s.profile, "story_endings", len(story_state()["endings"])))
+
+
+def story_new():
+    s.profile["story"] = story.fresh(s.profile["story"])
+    s.story_playing = True
+    story_reward((False, None))
+
+
+def story_continue():
+    s.story_playing = True
+
+
+def story_menu():
+    s.story_playing = False
+
+
+def story_choose(number):
+    story_reward(story.choose(story_state(), number))
+
+
+def story_code():
+    story_reward(story.try_code(story_state(), s.get("story_code_input", "")))
+
+
+def story_retry():
+    story.retry(story_state())
 
 
 def set_nick():
@@ -254,7 +406,8 @@ def leave():
     """Raum verlassen und zurück ins Menü. Der Spitzname bleibt."""
     if "player_id" in s:
         rooms.leave_room(db, s.player_id)
-    keep = {key: s[key] for key in ("nick", "look", "designed", "place", "world", "visitor") if key in s}
+    keep = {key: s[key] for key in ("nick", "look", "designed", "place", "world", "visitor", "profile", "loaded",
+                                    "notes") if key in s}
     s.clear()
     s.update(keep)
     st.query_params.clear()
@@ -503,15 +656,35 @@ def name_screen():
 
 
 def design_screen():
-    st.html(lobby.banner_html("DEINE FIGUR"))
+    """Die Boutique: Figur mit Pfeilen zusammenstellen. Manche Teile muss man erst freischalten."""
+    st.html(lobby.banner_html("BOUTIQUE"))
     st.html(lobby.figure_html(s.look, 150))
-    for part, (title, _) in avatar.PARTS.items():
+    st.html(f'<div style="text-align:center;color:#5ff2ff">{s.profile["pips"]} PIPS</div>')
+    numbers = avatar.indexes(s.look)
+    for position, (part, (title, _)) in enumerate(avatar.PARTS.items()):
+        number = numbers[position]
+        locked = not profile.unlocked(s.profile, part, number)
+        status = f'<br><span style="color:#ff5d6c">GESPERRT: {profile.lock_text(part, number)}</span>' if locked else ""
         with st.container(horizontal=True, wrap=False, vertical_alignment="center", key=f"row_{part}"):
             st.button("<", key=f"prev_{part}", on_click=change_look, args=(part, -1))
             st.html(f'<div style="text-align:center;line-height:1.1">{title}<br>'
-                    f'<span style="color:#ffd93b">{avatar.option_name(s.look, part)}</span></div>')
+                    f'<span style="color:#ffd93b">{avatar.option_name(s.look, part)}</span>{status}</div>')
             st.button(">", key=f"next_{part}", on_click=change_look, args=(part, 1))
-    st.button("Fertig", key="done", on_click=finish_design, type="primary", width="stretch")
+        need = profile.lock(part, number)
+        if locked and need[0] == "pips":
+            st.button(f"{avatar.option_name(s.look, part)} kaufen ({need[1]} Pips)", key=f"buy_{part}",
+                      on_click=buy_part, args=(part, number), disabled=s.profile["pips"] < need[1], width="stretch")
+    if not look_ready():
+        st.caption("Gesperrte Teile kannst du anschauen. Tragen kannst du sie, sobald sie freigeschaltet sind.")
+    st.button("Fertig", key="done", on_click=finish_design, type="primary", width="stretch", disabled=not look_ready())
+
+
+def hud():
+    """Level, XP, Pips und Missionen auf einen Blick."""
+    level, xp_in, need = profile.level_info(s.profile["xp"])
+    quests = s.profile["quests"]
+    st.html(lobby.hud_html(s.nick, level, xp_in, need, s.profile["pips"], len(quests.get("done", [])),
+                           len(quests.get("ids", [])), s.profile["streak"].get("count", 1)))
 
 
 @st.fragment(run_every="1s")
@@ -521,41 +694,167 @@ def live_world():
     worlds.cleanup(db)
     friends = [v for v in worlds.visitors(db, s.world) if v[0] != s.visitor]
     waiting = worlds.waiting_quiz(db, s.world)
-    world.world(s.nick, s.look, world_entered, moved, friends, {"quiz": "1/2"} if waiting else {})
-    if s.get("place") or "nick" not in s or not s.get("designed"):
-        st.rerun()  # ein Gebäude wurde betreten: ganze Seite wechseln
+    quests = s.profile["quests"]
+    world.world(s.nick, s.look, world_entered, moved, star_found, friends, {"quiz": "1/2"} if waiting else {},
+                stars=s.profile["stars"], quest_open=len(quests.get("done", [])) < len(quests.get("ids", [])))
+    if s.pop("dirty", False) or s.get("place") or "nick" not in s or not s.get("designed"):
+        st.rerun()  # ein Gebäude wurde betreten oder ein Stern gesammelt: ganze Seite neu
 
 
 def world_screen():
     st.html(lobby.world_style_html())
-    components.kopieren(s.world, invite_url())
+    hud()
     live_world()
-    with st.form("join_form", border=False):
-        st.text_input("Code eines Freundes", key="friend_code", max_chars=4)
-        st.form_submit_button("In seine Welt", on_click=join_world, width="stretch")
+    with st.container(horizontal=True):
+        st.button("Einstellungen", key="settings", on_click=go, args=("settings",), width="stretch")
+        st.button("Missionen", key="missions", on_click=go, args=("missions",), width="stretch")
     if "error" in s:
         st.error(s.error)
-    with st.expander("Schnellreise"):
-        st.button("Quiznight", key="go_quiz", on_click=enter_building, args=("quiz",), width="stretch")
-        st.button("Boutique", key="go_boutique", on_click=open_designer, width="stretch")
-        st.button("Rekorde", key="go_records", on_click=go, args=("records",), width="stretch")
+
+
+def back_button():
+    st.button("Zurück in die Welt", key="back", on_click=go, args=(None,), width="stretch")
+
+
+def settings_screen():
+    st.html(lobby.banner_html("EINSTELLUNGEN"))
+    st.write("**Freunde einladen.** Schick deinen Code oder Link. Ihr landet in derselben Welt.")
+    components.kopieren(s.world, invite_url())
+    with st.form("join_form", border=False):
+        st.text_input("Code eines Freundes", key="friend_code", max_chars=4)
+        st.form_submit_button("In seine Welt wechseln", on_click=join_world, width="stretch")
+    st.write("**Du.**")
+    st.button("Figur ändern (Boutique)", key="set_figure", on_click=open_designer, width="stretch")
+    st.button("Namen ändern", key="set_name", on_click=change_nick, width="stretch")
+    st.caption("Musik: der Knopf unten auf der Seite oder im Pause-Menü der Welt (ESC).")
+    st.write("**Spielstand.** Er wird in diesem Browser gespeichert.")
+    sure = st.checkbox("Ja, ich will wirklich alles löschen", key="reset_sure")
+    st.button("Spielstand löschen", key="reset", on_click=reset_progress, disabled=not sure, width="stretch")
+    back_button()
 
 
 def records_screen():
     st.html(lobby.banner_html("REKORDE"))
     for mode, title in records.MODES.items():
         st.html(lobby.table_html(title, records.best(db, mode)))
+    for level, info in enumerate(jump.LEVELS):
+        st.html(lobby.table_html(f"Jump World {level + 1}: {info['name']}", records.best(db, f"jump{level}", 3)))
 
 
-def building_screen():
-    """Gebäude, die erst in den nächsten Ausbaustufen öffnen."""
-    title, text = {
-        "jump": ("JUMP WORLD", "Hier entsteht ein Jump-and-Run mit Leveln, Hindernissen und Geheimnissen."),
-        "prison": ("PRISON BREAK", "Hier entsteht eine Ausbruchs-Geschichte mit Rätseln und Entscheidungen."),
-    }[s.place]
-    st.html(lobby.banner_html(title, "#fff"))
-    st.html(lobby.banner_html("BAUSTELLE"))
-    st.write(text)
+def missions_screen():
+    profile.new_day(s.profile)
+    st.html(lobby.banner_html("MISSIONEN"))
+    quests = s.profile["quests"]
+    st.write(f"Jeden Tag drei neue Aufgaben. Alle drei geschafft: **+{profile.ALL_QUESTS_BONUS} Pips** extra.")
+    for key in quests["ids"]:
+        _, text, _, _, xp, pips = profile.quest(key)
+        have, need = profile.quest_progress(s.profile, key)
+        done = key in quests["done"]
+        extra = f'<div style="margin-top:4px">{lobby.bar_html(have, need)}</div>'
+        st.html(lobby.card_html(f"{text} ({have}/{need})", f"Belohnung: {xp} XP und {pips} Pips", done, extra))
+    streak = s.profile["streak"].get("count", 1)
+    st.html(lobby.card_html(f"{streak} Tage hintereinander", "Komm morgen wieder: jeder Tag am Stück gibt mehr Pips "
+                            "(bis 140 Pips am 7. Tag).", True, color="#ff8a4c"))
+    back_button()
+
+
+def trophies_screen():
+    st.html(lobby.banner_html("STERNWARTE"))
+    got = s.profile["achievements"]
+    st.write(f"**Erfolge: {len(got)}/{len(profile.ACHIEVEMENTS)}**")
+    for key, name, text, counter, target, pips in profile.ACHIEVEMENTS:
+        have = min(profile.stat(s.profile, counter), target)
+        extra = "" if key in got else f'<div style="margin-top:4px">{lobby.bar_html(have, target, "#5ff2ff")}</div>'
+        st.html(lobby.card_html(name, f"{text} (+{pips} Pips)", key in got, extra))
+    lines = "".join(f"<div>{world.MAPS[key]['name']}: {len(s.profile['stars'].get(key, []))}/{world.star_total(key)} "
+                    f"Sterne</div>" for key in world.MAPS)
+    st.html(f'<div style="border:3px solid #fff;padding:8px;margin-top:8px">{lines}</div>')
+    back_button()
+
+
+def jump_menu_screen():
+    st.html(lobby.banner_html("JUMP WORLD", "#7be08a"))
+    st.caption("Drei Kronen pro Level: schaffen, alle Münzen, ohne Fehler. Geheime Kristalle verstecken sich hinter "
+               "falschen Wänden und hoch oben.")
+    for level, info in enumerate(jump.LEVELS):
+        best = s.profile["jump"].get(str(level))
+        open_ = level == 0 or str(level - 1) in s.profile["jump"]
+        coins, gems = jump.totals(level)
+        detail = (f"Münzen {best['coins']}/{coins} · Kristalle {len(best['gems'])}/{gems} · {best['time']:.1f} s"
+                  if best else ("Neu!" if open_ else "Gesperrt: erst das Level davor schaffen"))
+        st.html(f'<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">'
+                f'<span>{level + 1}. {info["name"]} <span style="opacity:.7">({jump.THEME_NAMES[info["theme"]]})'
+                f'</span></span>{lobby.crowns_html(jump.crowns(level, best))}</div>'
+                f'<div style="font-size:16px;opacity:.75">{detail}</div>')
+        st.button("Spielen" if open_ else "Gesperrt", key=f"level_{level}", on_click=jump_start, args=(level,),
+                  disabled=not open_, type="primary" if open_ and not best else "secondary", width="stretch")
+    back_button()
+
+
+def jump_play_screen():
+    st.html(lobby.world_style_html())
+    jump.play(s.jump_level, s.jump_run, s.look, jump_done, jump_menu)
+    st.button("Zur Levelauswahl", key="jump_back", on_click=jump_menu, width="stretch")
+
+
+def jump_result_screen():
+    result = s.jump_result
+    level = result["level"]
+    st.html(lobby.banner_html("GESCHAFFT!", "#7be08a"))
+    st.html(f'<div style="text-align:center">{lobby.crowns_html(jump.crowns(level, s.profile["jump"][str(level)]), size=8)}</div>')
+    coins, gems = jump.totals(level)
+    st.html(stats_html([("Münzen", f"{result['coins']}/{coins}"), ("Kristalle", f"{len(result['gems'])}/{gems}")]))
+    st.html(stats_html([("Zeit", f"{result['time']:.1f} s"), ("Fehler", result["deaths"]), ("Punkte", result["score"])]))
+    st.html(stats_html([("XP", f"+{result['xp']}"), ("Pips", f"+{result['pips']}")]))
+    if level + 1 < len(jump.LEVELS):
+        st.button("Nächstes Level", key="jump_next", on_click=jump_start, args=(level + 1,), type="primary",
+                  width="stretch")
+    else:
+        st.success("Du hast das letzte Level geschafft! Hol dir jetzt alle Kronen.")
+    st.button("Nochmal", key="jump_again", on_click=jump_start, args=(level,), width="stretch")
+    st.button("Levelauswahl", key="jump_levels", on_click=jump_menu, width="stretch")
+
+
+def prison_screen():
+    state = story_state()
+    here = story.scene(state)
+    if not s.get("story_playing"):
+        st.html(lobby.banner_html("PRISON BREAK", "#fff"))
+        st.write("Du wurdest für einen Diebstahl eingesperrt, den du nicht begangen hast. Finde Gegenstände, "
+                 "triff Entscheidungen und brich aus. Oder beweise deine Unschuld.")
+        found = state["endings"]
+        st.write(f"**Enden entdeckt: {len(found)}/{len(story.ENDINGS)}**")
+        for key, (title, text) in story.ENDINGS.items():
+            st.html(lobby.card_html(title if key in found else "???", text if key in found else "Noch nicht entdeckt.",
+                                    key in found))
+        if state["scene"] != "start" and not here.get("ending"):
+            st.button(f"Weiterspielen ({story.chapter_name(state).title()})", key="story_continue",
+                      on_click=story_continue, type="primary", width="stretch")
+        st.button("Neues Spiel", key="story_new", on_click=story_new, width="stretch")
+        back_button()
+        return
+    st.html(story.scene_html(state, s.look))
+    if here.get("ending"):
+        title, _ = story.ENDINGS[here["ending"]]
+        st.html(lobby.banner_html(f"ENDE: {title.upper()}", "#7be08a"))
+    if here.get("caught"):
+        st.html(lobby.banner_html("ERWISCHT!", "#ff5d6c"))
+    st.write(here["text"])
+    if state["items"]:
+        st.caption("Dabei: " + ", ".join(state["items"]))
+    if here.get("caught"):
+        st.button("Vom Kapitelanfang nochmal", key="story_retry", on_click=story_retry, type="primary", width="stretch")
+    elif here.get("ending"):
+        st.button("Zum Knast-Menü", key="story_menu", on_click=story_menu, type="primary", width="stretch")
+    else:
+        if here.get("code"):
+            with st.form("code_form", clear_on_submit=True, border=False):
+                st.text_input("Vier Ziffern eingeben", key="story_code_input", max_chars=4)
+                st.form_submit_button("Eingeben", on_click=story_code, type="primary", width="stretch")
+        for number, text, allowed in story.options(state):
+            st.button(text, key=f"choice_{number}", on_click=story_choose, args=(number,), disabled=not allowed,
+                      width="stretch")
+        st.button("Pause (Fortschritt bleibt)", key="story_pause", on_click=story_menu, type="tertiary")
 
 
 def menu_screen():
@@ -672,11 +971,31 @@ def team_podium():
     return players
 
 
+def reward_quiz():
+    """XP und Pips für die Quizrunde: pro gelöster Frage, und extra fürs Gewinnen."""
+    solved = solved_count()
+    if s.mode == "multi":
+        won_by = rooms.winner(db, s.room)
+        won = bool(won_by) and won_by[0] == s.player_id
+    else:
+        won = solved >= GOAL
+    xp, pips = 10 * solved + (40 if won else 0), 5 * solved + (20 if won else 0)
+    note([f"Quiz: +{xp} XP, +{pips} Pips"])
+    note(profile.give(s.profile, xp, pips))
+    note(profile.record(s.profile, "quiz_solved", solved))
+    note(profile.record(s.profile, "quiz_played"))
+    if won:
+        note(profile.record(s.profile, "quiz_won"))
+    if s.mode == "coop":
+        note(profile.record(s.profile, "coop"))
+
+
 def result_screen():
     show_toasts()
     if not s.get("recorded"):
         records.add(db, s.nick, s.mode, s.score)
         s.recorded = True
+        reward_quiz()
     if s.mode == "multi":
         won_by = rooms.winner(db, s.room)
         i_won = bool(won_by) and won_by[0] == s.player_id
@@ -710,6 +1029,8 @@ if "player_id" in s and not rooms.room_exists(db, s.room):
     leave()
 
 s.setdefault("look", avatar.DEFAULT)
+if s.get("loaded"):
+    note(profile.new_day(s.profile))  # neue Missionen und Tage am Stück (einmal pro Tag)
 ready_for_world = "nick" in s and s.get("designed")
 if ready_for_world:
     s.setdefault("place", None)
@@ -722,28 +1043,42 @@ playing = in_game and not round_over()
 components.musik("spiel" if playing else "sieg" if in_game else "menu")
 s.setdefault("place", None)
 invited = "raum" in st.query_params
-in_world = "nick" in s and s.get("designed") and "player_id" not in s and not s.place and not invited
+in_world = ready_for_world and "player_id" not in s and not s.place and not invited
+# Ein Ort außerhalb der Quiznight (Jump World, Prison Break, ...)
+place = s.place if ready_for_world and "player_id" not in s and not invited else None
 if playing:
     game_screen()
 elif in_world:
     world_screen()
+elif place == "jump" and s.get("jump_level") is not None and not s.get("jump_result"):
+    presence()
+    jump_play_screen()
 else:
     if ready_for_world:
         presence()
-    st.html(lobby.style_html())
+    st.html(lobby.style_html(wide=place in ("prison", "missions", "trophies", "jump")))
     with st.container(key="lobby"):
-        if not in_game:
+        if not in_game and (not ready_for_world or s.place == "quiz"):
             st.html(lobby.title_html())
         if "nick" not in s:
             name_screen()
         elif not s.get("designed"):
             design_screen()
-        elif "player_id" not in s and s.place == "records" and not invited:
+        elif place == "records":
             records_screen()
-            st.button("Zurück in die Welt", key="back", on_click=go, args=(None,), width="stretch")
-        elif "player_id" not in s and s.place in ("jump", "prison") and not invited:
-            building_screen()
-            st.button("Zurück in die Welt", key="back", on_click=go, args=(None,), width="stretch")
+            back_button()
+        elif place == "settings":
+            settings_screen()
+        elif place == "missions":
+            missions_screen()
+        elif place == "trophies":
+            trophies_screen()
+        elif place == "jump" and s.get("jump_result"):
+            jump_result_screen()
+        elif place == "jump":
+            jump_menu_screen()
+        elif place == "prison":
+            prison_screen()
         elif "player_id" not in s:
             menu_screen()
         elif not s.started:
@@ -752,3 +1087,9 @@ else:
             result_screen()
         if "error" in s:
             st.error(s.error)
+
+# Hinweise anzeigen und den Spielstand im Browser speichern
+for text in s.pop("notes", []):
+    st.toast(text)
+sync_profile()
+components.speicher(not s.get("loaded"), profile.dump(s.profile) if s.get("loaded") else None, profile_loaded)

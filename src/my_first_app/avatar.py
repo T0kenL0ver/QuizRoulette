@@ -26,6 +26,8 @@ HAIR_STYLES = [  # (Name, ab Zeile, Zeilen)  h=Haare
     ("Zopf", 2, ["...hhhhhh...", "..hhhhhhhh..", "..hh....hhhh", "..........hh", "..........hh", "..........h."]),
     ("Locken", 1, ["..hh.hh.hh..", ".hhhhhhhhhh.", ".hhhhhhhhhh.", ".hh......hh.", ".h........h."]),
     ("Glatze", 0, []),
+    ("Afro", 0, ["...hhhhhh...", ".hhhhhhhhhh.", "hhhhhhhhhhhh", "hhh......hhh", "hh........hh"]),
+    ("Dutt", 0, [".....hh.....", "....hhhh....", "...hhhhhh...", "..hh....hh.."]),
 ]
 
 # Outfits sind rein optisch: (Name, Oberteil, Hose, [(ab Zeile, Zeilen), ...], gestreift?)
@@ -45,6 +47,26 @@ OUTFITS = [
     ("Gefangener", "#e9e9e9", "#e9e9e9", [(2, ["...wkwkwk...", "..kkkkkkkk.."])], True),
     ("Sportler", "#d63031", "#2d3436", [(4, ["..wwwwwwww.."]), (10, [".....ww.....", "......w.....", ".....www...."])], False),
     ("Business", "#2d3142", "#2d3142", [(9, ["....wrrw....", ".....rr.....", ".....rr.....", ".....rr....."])], False),
+    # Ab hier: Outfits zum Freischalten (siehe profile.LOCKS)
+    ("Ninja", "#1d1d26", "#1d1d26", [(2, ["...jjjjjj...", "..jjjjjjjj..", "..rrrrrrrrrr"]),
+                                     (6, ["..jjjjjjjj..", "...jjjjjj..."])], False),
+    ("Pirat", "#c0392b", "#2d3436", [(0, ["....kkkk....", "..kkkkkkkk..", ".kkkkwkkkkk.", "kkkkkkkkkkkk"]),
+                                     (5, ["...kkk......"]), (13, ["..yyyyyyyy.."])], False),
+    ("Ritter", "#9aa3b5", "#6b7280", [(0, [".....rr.....", "...gggggg...", "..gggggggg..", "..gggggggg..",
+                                           "..gg.gg.gg..", "..gggggggg..", "..gg....gg.."]),
+                                      (10, [".....rr.....", "...rrrrrr...", ".....rr....."])], False),
+    ("Koch", "#ffffff", "#2d3436", [(0, ["...wwwwww...", "..wwwwwwww..", "..wwwwwwww..", "...wwwwww..."]),
+                                    (9, ["....rrrr...."]), (11, [".....kk.....", "", ".....kk....."])], False),
+    ("Zauberer", "#3b2a8a", "#3b2a8a", [(0, ["......n.....", ".....nnn....", "....nnyn....", "...nnnnnn...",
+                                             ".nnnnnnnnnn."]), (7, ["...wwwwww...", "....wwww....", ".....ww....."]),
+                                        (12, ["...y....y..."])], False),
+    ("Roboter", "#b0b8c8", "#7f8a9c", [(1, [".....r......", ".....g......", "..gggggggg..", "..gggggggg..",
+                                            "..gzggggzg..", "..gggggggg..", "..grrrrrrg.."]),
+                                       (10, ["....yzry...."])], False),
+    ("Detektiv", "#8a6a3a", "#4a3a28", [(1, ["...uuuuuu...", "..uuuuuuuu..", "uuuuuuuuuuuu"]),
+                                        (9, ["....tkkt...."])], False),
+    ("Taucher", "#1f6f8b", "#1f6f8b", [(1, ["..........y.", "..........y.", "..........y.", "..gggggggg..",
+                                            "..gqkqqkqg..", "..gggggggg.."]), (17, [".yyyy..yyyy."])], False),
 ]
 
 EXTRAS = [  # (Name, ab Zeile, Zeilen)
@@ -56,6 +78,10 @@ EXTRAS = [  # (Name, ab Zeile, Zeilen)
     ("Partyhut", 0, [".....yy.....", ".....rr.....", "....yyyy....", "...rrrrrr..."]),
     ("Krone", 1, ["..y..yy..y..", "..yy.yy.yy..", "..yyyryyyy.."]),
     ("Schal", 8, ["....rrrr....", "...rrrrrr...", "........rr..", "........rr.."]),
+    ("Augenklappe", 5, ["...kkk......"]),
+    ("Heiligenschein", 0, ["..yyyyyyyy.."]),
+    ("Zylinder", 0, ["...kkkkkk...", "...kkkkkk...", "...krrrrk...", ".kkkkkkkkkk."]),
+    ("Blumenkranz", 2, ["..ryrgryrg.."]),
 ]
 
 HAIR_COLORS = [("Braun", "#7a4a22"), ("Schwarz", "#1d1a1a"), ("Blond", "#f4d35e"), ("Rot", "#d1481f"),
@@ -107,7 +133,7 @@ def frames(look):
         "s": SKIN_COLORS[skin][1], "k": "#1a1a22", "m": "#a8433f", "h": HAIR_COLORS[hair][1],
         "t": top or SHIRT_COLORS[shirt][1], "p": bottom or PANTS_COLORS[pants][1], "b": "#17171f",
         "c": SHIRT_COLORS[shirt][1], "w": "#ffffff", "r": "#e74c3c", "y": "#ffd93b", "g": "#8d99ae",
-        "n": "#1f2f66", "o": "#e67e22", "z": "#e8ff5a", "j": "#2b2b33",
+        "n": "#1f2f66", "o": "#e67e22", "z": "#e8ff5a", "j": "#2b2b33", "u": "#5a3a1e", "q": "#9be7ff",
     }
     pictures = []
     for legs in LEGS:

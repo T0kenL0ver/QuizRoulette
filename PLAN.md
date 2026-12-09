@@ -1,39 +1,68 @@
 # Pippop: Konzept und Plan
 
-## Entscheidung zur Technik
-Die Idee nennt Godot 4. Wir bleiben vorerst bei Python und Streamlit: Die Online-App läuft schon,
-das Quiz mit Mehrspieler ist fertig, und du lernst Python. Nur Bewegung und Musik sind JavaScript.
-Wenn Jump World oder Prison Break dafür zu groß werden, ist ein Umstieg auf Godot eine eigene
-Entscheidung (neues Programm, neue Sprache, anderes Hosting).
+## Die Idee in einem Satz
+Eine kleine Pixel-Stadt, in der du mit deiner eigenen Figur herumläufst, Freunde triffst und in
+Gebäuden verschiedene Spiele spielst. Alles zahlt auf **einen** gemeinsamen Fortschritt ein.
 
-## Die Welt
-Eine Straße bei Sonnenuntergang, von links nach rechts:
-Mimi, Quiznight, Boutique, Brunnen, Jump World, Prison Break (Turm mit Suchscheinwerfer), Rekorde.
-Dazu Riesenrad, Ballon, Vögel, Bewohner mit Sprechblasen, Kisten zum Springen und zehn Sterne.
+## Warum man immer wieder spielt (Spielschleife)
+1. **Jeden Tag:** drei neue Missionen am Missionsbrett und ein Bonus für Tage am Stück (bis Tag 7).
+2. **Jede Runde:** XP und Pips aus Quiznight, Jump World und Prison Break.
+3. **Langfristig:** 18 Erfolge, 18 Kronen, 8 Kristalle, 5 Story-Enden, 30 Sterne, Level ohne Ende.
+4. **Belohnung, die man sieht:** freischaltbare Outfits und Zubehör (nur Aussehen, kein Pay-to-win).
+5. **Zusammen:** zwei Spieler teilen eine Welt per Code, spielen Duell oder Koop.
 
-## Figur und Outfits
-`avatar.py` ist ein Baukasten mit Schichten: Körper, Beine (3 Bilder zum Laufen), Frisur, Outfit,
-Zubehör. Welt, Menü, Lobby und Podest benutzen dieselbe Figur. Outfits sind rein optisch.
+## Technik
+Wir bleiben bei Python und Streamlit (läuft online, du lernst Python).
+JavaScript nur dort, wo Python im Browser nicht reicht: Bewegung mit 60 Bildern pro Sekunde
+(`world.py`, `jump.py`), Tasten und Musik (`components.py`) und Speichern im Browser.
+
+**Speichern:** Der Spielstand (Level, Pips, Erfolge, Fortschritt) liegt im Browser (localStorage).
+Der Online-Server vergisst seine Datenbank bei jedem Neustart. Darum stehen dort nur Dinge, die
+kurz leben dürfen: Quiz-Räume, gemeinsame Welten und die Rekordlisten.
+
+## Die Welt: drei Orte
+| Ort | Gebäude | Besonderes |
+|---|---|---|
+| Altstadt | Quiznight, Boutique, Missionsbrett, Rekorde | Brunnen, Riesenrad |
+| Hafen | Jump World, Fähre zum Knast | Meer, Gefängnisinsel, Leuchtturm |
+| Sternenpark | Sternwarte (Erfolge) | Polarlicht, Sternschnuppen |
+
+Am linken und rechten Rand geht es zum nächsten Ort. Jeder Ort hat 10 Sterne.
+Alle Sterne eines Ortes: Feuerwerk, "ALLE STERNE!" und Bonus-Pips.
+
+## Die Spiele
+- **Quiznight** (`hangman.py`, `rooms.py`): Galgenraten mit 329 Fragen. Einzeln, Duell, Koop.
+- **Jump World** (`jump.py`): 6 Level in 3 Welten (Wiese, Höhle, Himmel). Münzen, geheime
+  Kristalle, Gegner, Sprungpilze, bewegliche Plattformen, Zwischenstationen. Drei Kronen pro Level.
+  Level sind Buchstabenbilder, ein Test prüft, ob man sie schaffen kann.
+- **Prison Break** (`story.py`): Geschichte mit 4 Kapiteln, 45 Szenen, 8 Gegenständen,
+  Zahlenschloss, Schleichen (Erwischt = Kapitel nochmal) und 5 Enden. Ein Test probiert alle Wege aus.
 
 ## Aufbau
 | Datei | Aufgabe |
 |---|---|
-| `main.py` | Bildschirme und Wechsel zwischen den Gebäuden |
-| `world.py` | begehbare Welt |
-| `avatar.py` | Figur und Outfits (gemeinsam für alle Modi) |
-| `hangman.py`, `rooms.py`, `questions*.py` | nur Quiznight |
+| `main.py` | Bildschirme und Wechsel zwischen den Orten |
+| `profile.py` | Level, Pips, Erfolge, Missionen, Freischalten |
+| `world.py` | begehbare Welt mit Karten (JavaScript) |
+| `jump.py` | Jump World: Level und Spielfeld (JavaScript) |
+| `story.py` | Prison Break: Szenen, Regeln, Bilder |
+| `avatar.py` | Figur und Outfits (gemeinsam für alle Spiele) |
+| `hangman.py`, `rooms.py`, `questions*.py` | Quiznight |
 | `worlds.py` | gemeinsame Welt, 1/2-Anzeige, Aufräumen |
-| `records.py`, `database.py` | gemeinsames Speichern |
+| `records.py`, `database.py` | Rekorde und Datenbank |
 | `lobby.py`, `pixels.py`, `heart.py` | Aussehen |
-| `components.py` | Musik, Tastatur, Podest |
+| `components.py` | Musik, Tastatur, Podest, Speichern im Browser |
 
-Ein neuer Modus bekommt eine eigene Datei und ein Gebäude. So bleiben die anderen unberührt.
+## So baust du selbst weiter
+- **Neues Jump-Level:** in `jump.py` ein Buchstabenbild an `LEVELS` anhängen. `uv run pytest` sagt,
+  ob es schaffbar ist.
+- **Neue Story-Szene:** in `story.py` einen Eintrag in `SCENES` schreiben und mit `c(...)` verbinden.
+- **Neues Outfit:** in `avatar.py` an `OUTFITS` anhängen, optional in `profile.LOCKS` sperren.
+- **Neuer Erfolg oder neue Mission:** eine Zeile in `profile.ACHIEVEMENTS` oder `profile.QUESTS`.
+- **Neuer Ort:** in `world.py` einen Eintrag in `MAPS` und ein Bild in `backgrounds`.
 
-## Reihenfolge
-1. **Fertig:** Figur, Welt, Bewegung, Gebäude, Outfits.
-2. **Größtenteils fertig:** Quiznight mit Einzel, Duell, Koop und Rekorden. Offen: Kategorie und Schwierigkeit wählen.
-3. Jump World: Level, Hindernisse, Sammelobjekte, Rekorde.
-4. Prison Break: Kapitel, Rätsel, Gegenstände, mehrere Enden.
-5. Fortschritt: XP, Level, Erfolge, freischaltbare Outfits. (Dafür braucht es dauerhaften Speicher:
-   Die Datenbank bei Streamlit Cloud wird bei jedem Neustart geleert.)
-6. Feinschliff und Veröffentlichung.
+## Ideen für später
+- Mehr Jump-Level (Welt 4: Fabrik), Zeitrennen mit Geist des eigenen Rekords.
+- Prison Break Teil 2 (Hafen-Krimi mit Kommissar Knut).
+- Wöchentliche Herausforderung mit eigener Bestenliste.
+- Haustier, das einem in der Welt folgt.

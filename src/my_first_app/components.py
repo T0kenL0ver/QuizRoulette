@@ -348,3 +348,35 @@ _COPY = st.components.v2.component(
 def kopieren(code, link):
     """Der Welt-Code groß, mit Knöpfen zum Kopieren von Code und Einladungs-Link."""
     _COPY(key="kopieren", data={"code": code, "link": link})
+
+
+# --- Spielstand im Browser speichern (localStorage) ---
+# Der Online-Server vergisst alles bei jedem Neustart. Der Browser merkt sich den Spielstand.
+SAVE_JS = """
+export default function (component) {
+  const { data, setTriggerValue } = component
+  try {
+    if (data.want) setTriggerValue("loaded", localStorage.getItem("pippop") || "{}")
+    else if (data.save) localStorage.setItem("pippop", data.save)
+  } catch (error) {
+    if (data.want) setTriggerValue("loaded", "{}")  // privater Modus: dann eben ohne Speichern
+  }
+}
+"""
+
+_SPEICHER = st.components.v2.component("pippop_speicher", html="<span></span>\n", js=SAVE_JS)
+
+
+def speicher(want, save, on_loaded):
+    """want=True: gespeicherten Spielstand holen (kommt in loaded()). Sonst: save (Text) speichern."""
+    st.html("<style>.st-key-speicher_box{display:none}</style>")
+    with st.container(key="speicher_box"):
+        _SPEICHER(key="speicher", data={"want": want, "save": save}, on_loaded_change=on_loaded)
+
+
+def loaded():
+    """Der gespeicherte Spielstand als Text (im Callback von speicher() aufrufen)."""
+    value = st.session_state.get("speicher")
+    if isinstance(value, dict):
+        return value.get("loaded")
+    return getattr(value, "loaded", None)
